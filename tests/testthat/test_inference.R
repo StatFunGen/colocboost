@@ -609,6 +609,39 @@ test_that("get_robust_ucos basic functionality works", {
 })
 
 
+test_that("single-trait filtering keeps VPA and uCoS summary in sync", {
+  set.seed(1)
+  X <- matrix(rnorm(400 * 100), 400, 100, dimnames = list(NULL, paste0("snp", 1:100)))
+  Y <- 0.5 * X[, 1] + 0.33 * X[, 20] + 0.2 * X[, 50] + rnorm(400)
+  raw <- colocboost(X = X, Y = Y, pvalue_cutoff = NULL, npc_outcome_cutoff = 0)
+  expect_length(raw$ucos_details$ucos$ucos_index, 3)
+  expect_identical(get_robust_ucos(raw, npc_outcome_cutoff = 0), raw)
+
+  # Only the third signal fails the default uCoS p-value cutoff.
+  fit <- colocboost(X = X, Y = Y)
+  ids <- names(fit$ucos_details$ucos$ucos_index)
+  expect_length(ids, 2)
+  expect_identical(fit$ucos_summary$ucos_id, ids)
+  w <- raw$ucos_details$ucos_weight[ids]
+  expected <- 1 - (1 - as.vector(w[[1]])) * (1 - as.vector(w[[2]]))
+  expect_named(fit$vpa, fit$data_info$variables)
+  expect_equal(unname(fit$vpa), expected)
+  expect_identical(fit$ucos_summary, get_ucos_summary(fit))
+  expect_identical(get_robust_ucos(fit, pvalue_cutoff = 1e-5), fit)
+
+  cutoff <- max(fit$ucos_details$ucos_outcomes_npc$npc_outcome)
+  one <- get_robust_ucos(fit, npc_outcome_cutoff = cutoff)
+  expect_length(one$ucos_details$ucos$ucos_index, 1)
+  expect_equal(unname(one$vpa), as.vector(one$ucos_details$ucos_weight[[1]]))
+  expect_identical(one$ucos_summary, get_ucos_summary(one))
+
+  empty <- get_robust_ucos(one, pvalue_cutoff = 0)
+  expect_named(empty, names(raw))
+  expect_null(empty$ucos_details)
+  expect_null(empty$vpa)
+  expect_null(empty$ucos_summary)
+})
+
 test_that("get_robust_ucos filters by npc_outcome_cutoff", {
   
   # Generate test data
@@ -786,6 +819,7 @@ test_that("get_robust_ucos correctly removes all ucos when all fail cutoff", {
   
   # ucos_details should be NULL
   expect_null(result$ucos_details)
+  expect_false(any(c("vpa", "ucos_summary") %in% names(result)))
 })
 
 test_that("get_robust_ucos maintains data structure integrity", {

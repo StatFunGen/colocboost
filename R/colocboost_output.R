@@ -615,6 +615,18 @@ get_robust_ucos <- function(cb_output,
   # - refine and output
   class(cb_output) <- "colocboost"
 
+  # Single-trait summaries use VPA across the retained uCoS only.
+  if (length(remove) > 0 && "ucos_summary" %in% names(cb_output)) {
+    if (is.null(cb_output$ucos_details)) {
+      cb_output[c("vpa", "ucos_summary")] <- list(NULL, NULL)
+    } else {
+      w <- do.call(cbind, cb_output$ucos_details$ucos_weight)
+      cb_output$vpa <- 1 - apply(1 - w, 1, prod)
+      names(cb_output$vpa) <- cb_output$data_info$variables
+      cb_output$ucos_summary <- get_ucos_summary(cb_output)
+    }
+  }
+
   return(cb_output)
 }
 
