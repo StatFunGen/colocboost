@@ -243,7 +243,7 @@ colocboost_plot <- function(cb_output, y = "log10p",
         
         # check which coloc set for this outcome
         p.coloc <- sapply(coloc_index, function(idx) sum(idx == iy) != 0)
-        p.coloc <- which(p.coloc)
+        p.coloc <- which(as.logical(unlist(p.coloc)))
         coloc_cos.idx <- coloc_cos[p.coloc]
         for (i.cs in p.coloc) {
           # add the points with specific color
