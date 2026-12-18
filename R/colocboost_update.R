@@ -88,6 +88,7 @@ colocboost_update <- function(cb_model, cb_model_para, cb_data) {
     cb_model[[i]]$obj_single <- c(cb_model[[i]]$obj_single, abs(cov_Xtr[update_jk]))
 
     exp_term <- exp_term - max(exp_term)
+    if (identical(cb_data$data[[X_dict]]$ref_label, "No_ref")) exp_term <- 0
     exp_abs_cor <- delta * exp(exp_term / tau)
     weights <- obj_ld * exp_abs_cor / sum(exp_abs_cor)
     weights <- weights / sum(weights)
@@ -188,6 +189,11 @@ get_LD_jk <- function(jk1, X = NULL, XtX = NULL, N = NULL, remain_idx = NULL, P 
 }
 
 
+get_ser_lbf <- function(z) {
+  W <- max(max(z^2) - 1, 0)
+  -0.5 * log1p(W) + 0.5 * z^2 * W / (1 + W)
+}
+
 boost_KL_delta <- function(z, ld_feature, 
                            func_simplex = "LD_z2z",
                            lambda = 0.5, 
@@ -207,10 +213,7 @@ boost_KL_delta <- function(z, ld_feature,
     delta <- exp(z2z - max(z2z))
   } else if (func_simplex == "only_z2z") {
     if (identical(ref_label, "No_ref")) {
-      # The common log Bayes factor offset cancels when normalizing across variants.
-      z2 <- z^2
-      W <- max(max(z2) - 1, 1)
-      lbf <- 0.5 * z2 * W / (1 + W)
+      lbf <- get_ser_lbf(z)
       delta <- exp(lbf - max(lbf))
       return(delta / sum(delta))
     }

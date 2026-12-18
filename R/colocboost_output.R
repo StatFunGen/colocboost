@@ -220,12 +220,17 @@ get_robust_colocalization <- function(cb_output,
     }
     ncos <- length(cb_output$cos_details$cos$cos_index)
     if (ncos == 0 | length(remove_idx) == ncos) {
+      if (!is.null(cb_output$ucos_details)) cb_output$ucos_details$cos_ucos_purity <- NULL
       cb_output$vcp <- NULL
       cb_output$cos_details <- NULL
       cb_output <- c(cb_output, list(vcp = NULL, cos_details = NULL))
       return(cb_output)
     }
     cos_details <- cb_output$cos_details
+    if (!is.null(cb_output$ucos_details$cos_ucos_purity)) {
+      cb_output$ucos_details$cos_ucos_purity <- lapply(cb_output$ucos_details$cos_ucos_purity,
+        function(m) m[-remove_idx, , drop = FALSE])
+    }
     cos_details$cos_top_variables <- cos_details$cos_top_variables[-remove_idx, , drop = FALSE]
     cos_details$cos$cos_index <- cos_details$cos$cos_index[-remove_idx]
     cos_details$cos$cos_variables <- cos_details$cos$cos_variables[-remove_idx]
@@ -261,8 +266,7 @@ get_robust_colocalization <- function(cb_output,
     npc_outcome <- cos_npc_config$npc_outcome
     # Keep the full evidence table, but only score traits still in this CoS.
     cos_trait <- cos_details$cos_outcomes$outcome_index[[i]]
-    pos_pass <- which(cos_npc_config$outcomes_index %in% cos_trait &
-                      npc_outcome >= npc_outcome_cutoff & npc_outcome > 0)
+    pos_pass <- current <- which(cos_npc_config$outcomes_index %in% cos_trait)
     if (!is.null(pvalue_cutoff)) {
       cos_tmp <- cos_details$cos$cos_index[[i]]
       minPV <- sapply(cos_trait, function(tmp) {
@@ -277,6 +281,30 @@ get_robust_colocalization <- function(cb_output,
         pos_pass_pvalue <- match(cos_trait[pos_pass_pvalue], cos_npc_config$outcomes_index)
         pos_pass <- intersect(pos_pass_pvalue, pos_pass)
       }
+    }
+    # SER scores condition on the other members. Recheck a reduced group,
+    # including one retained by an earlier call, without rewriting the archive.
+    repeat {
+      if (!is.null(cos_details$ser_missing) && length(current) > 1L && length(current) < nrow(cos_npc_config)) {
+        lbf <- sapply(cos_npc_config$outcomes_index[current], function(j) {
+          observed_ser_lbf(cb_output$data_info$z[[j]], cos_details$ser_missing[[j]])
+        })
+        npc_outcome[current] <- get_share_prob(lbf)
+        weakest <- weakest_no_LD(npc_outcome[current], lbf)
+        if (length(weakest)) {
+          if (length(current) == 2L) {
+            pos_pass <- integer(0)
+            break
+          }
+          current <- current[-weakest]
+          pos_pass <- intersect(pos_pass, current)
+          next
+        }
+      }
+      scores <- npc_outcome[pos_pass]
+      pos_pass <- pos_pass[which(scores >= npc_outcome_cutoff & scores > 0)]
+      if (is.null(cos_details$ser_missing) || length(pos_pass) < 2L || length(pos_pass) == length(current)) break
+      current <- pos_pass
     }
     if (length(pos_pass) == 0) {
       coloc_outcome_index[[i]] <- 0
@@ -310,6 +338,15 @@ get_robust_colocalization <- function(cb_output,
       colnames(pp) <- rownames(pp) <- colocset_names
       pp
   })
+  # Match CoS rows by stable ID before renaming them or merging converted uCoS.
+  if (!is.null(cb_output$ucos_details$cos_ucos_purity)) {
+    cb_output$ucos_details$cos_ucos_purity <- lapply(cb_output$ucos_details$cos_ucos_purity, function(m) {
+      rows <- match(cos_ids, sub(":.*", "", rownames(m)))
+      m <- m[rows, , drop = FALSE]
+      rownames(m) <- colocset_names
+      m
+    })
+  }
   cos_details$cos_outcomes <- list("outcome_index" = coloc_outcome_index, "outcome_name" = coloc_outcome)
   cos_details$cos_min_npc_outcome <- cos_min_npc_outcome
   cos_details$cos_npc <- cos_npc
@@ -357,6 +394,13 @@ get_robust_colocalization <- function(cb_output,
   })
   coloc_csets <- list("cos_index" = cos_re_idx, "cos_variables" = cos_re_var)
   cos_details$cos <- coloc_csets
+  if (!is.null(cos_details$ser_missing)) {
+    # Match get_purity() for No_ref: only a singleton has unit purity.
+    cos_details$cos_purity <- lapply(cos_details$cos_purity, function(m) {
+      diag(m) <- as.numeric(lengths(cos_re_idx) == 1L)
+      m
+    })
+  }
 
   # - hits variables in each csets
   coloc_hits <- coloc_hits_variablenames <- coloc_hits_names <- c()
@@ -386,8 +430,21 @@ get_robust_colocalization <- function(cb_output,
   n_outcome <- sapply(cos_details$cos_outcomes$outcome_index, length)
   single <- which(n_outcome == 1)
   if (length(single)!=0){
-    # organize results
-    ucos_outcomes_npc <- do.call(rbind, single_evidence)
+    # A cached single-trait score is valid only for the variant set used at fit time.
+    ucos_outcomes_npc <- do.call(rbind, lapply(single, function(ss) {
+      ev <- single_evidence[[sub(":.*", "", colocset_names[ss])]]
+      if (!is.null(ev$ucos_set)) {
+        idx <- cos_details$cos$cos_index[[ss]]
+        same_set <- identical(ev$ucos_set, paste(sort(as.integer(idx)), collapse = ","))
+        ev$relative_logLR <- if (same_set) ev$ucos_relative_logLR else NA_real_
+        ev$npc_outcome <- if (same_set) ev$ucos_npc_outcome else NA_real_
+      }
+      ev[, c("outcome", "outcomes_index", "relative_logLR", "npc_outcome"), drop = FALSE]
+    }))
+    if (anyNA(ucos_outcomes_npc$npc_outcome)) {
+      warning("Without LD, the filtered uCoS differs from the set scored during fitting. ",
+              "Its evidence is NA. Use the original coverage and weight settings.")
+    }
     rownames(ucos_outcomes_npc) <- names(cos_details$cos$cos_index[single])
     ww <- cos_details$cos_weights[single]
     names(ww) <- names(cos_details$cos$cos_index[single])
@@ -571,10 +628,10 @@ get_robust_ucos <- function(cb_output,
     ucos_details$ucos_purity$min_abs_cor <- as.matrix(ucos_details$ucos_purity$min_abs_cor)[-remove_idx, -remove_idx, drop = FALSE]
     ucos_details$ucos_purity$median_abs_cor <- as.matrix(ucos_details$ucos_purity$median_abs_cor)[-remove_idx, -remove_idx, drop = FALSE]
     ucos_details$ucos_purity$max_abs_cor <- as.matrix(ucos_details$ucos_purity$max_abs_cor)[-remove_idx, -remove_idx, drop = FALSE]
-    if (!is.null(ucos_details$cos_ucos_purity)){
-        ucos_details$cos_ucos_purity$min_abs_cor <- as.matrix(ucos_details$cos_ucos_purity$min_abs_cor)[, -remove_idx, drop = FALSE]
-        ucos_details$cos_ucos_purity$median_abs_cor <- as.matrix(ucos_details$cos_ucos_purity$median_abs_cor)[, -remove_idx, drop = FALSE]
-        ucos_details$cos_ucos_purity$max_abs_cor <- as.matrix(ucos_details$cos_ucos_purity$max_abs_cor)[, -remove_idx, drop = FALSE]
+    if (!is.null(ucos_details$cos_ucos_purity)) {
+      ucos_details$cos_ucos_purity <- lapply(ucos_details$cos_ucos_purity, function(m) {
+        if (!is.null(m)) m[, -remove_idx, drop = FALSE]
+      })
     }
     cb_output$ucos_details <- ucos_details
     return(cb_output)
@@ -1218,7 +1275,7 @@ get_integrated_weight <- function(weights, weight_fudge_factor = 1.5,
     if (use_entropy){
       h <- apply(weights, 2, function(w) { w <- w[w > 0]; -sum(w * log(w)) })
       h <- h + mean(h)
-      alpha <- h / sum(h)
+      alpha <- if (sum(h) > 0) h / sum(h) else rep(1 / L, L)
     } else {
       alpha <- rep(1 / L, L)
     }
@@ -1231,8 +1288,18 @@ get_integrated_weight <- function(weights, weight_fudge_factor = 1.5,
     } else {
       rep(1, L)
     }
+    if (sum(v) == 0) v <- rep(1, L)
     alpha <- as.numeric(RE_inv %*% v)
     alpha <- alpha / sum(alpha)
+    # With negative GLS exponents, zero weights must not turn into infinite support.
+    if (any(alpha < 0)) {
+      supported <- rowSums(weights > 0) == L
+      if (!any(supported)) stop("No variant has positive weight across all outcomes.")
+      log_av <- log(weights[supported, , drop = FALSE]) %*% (weight_fudge_factor * alpha)
+      av <- numeric(nrow(weights))
+      av[supported] <- exp(log_av - matrixStats::logSumExp(as.numeric(log_av)))
+      return(av)
+    }
   }
   av <- apply(weights, 1, function(w) prod(w^(weight_fudge_factor * alpha)))
   return(av / sum(av))

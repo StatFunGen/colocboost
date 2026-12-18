@@ -842,7 +842,12 @@ get_cos_details <- function(cb_obj, coloc_out, data_info = NULL) {
 
 
     # - missing variable and warning message
-    missing_variables_idx <- Reduce(union, lapply(cb_obj$cb_data$data, function(cb) cb$variable_miss))
+    missing_by_trait <- lapply(cb_obj$cb_data$data, function(cb) cb$variable_miss)
+    # A missing variant and an observed Z of zero look identical in data_info.
+    if (all(vapply(cb_obj$cb_data$data, function(d) identical(d$ref_label, "No_ref"), logical(1)))) {
+      coloc_results$ser_missing <- missing_by_trait
+    }
+    missing_variables_idx <- Reduce(union, missing_by_trait)
     missing_variables <- cb_obj$cb_model_para$variables[missing_variables_idx]
     cos_missing_variables_idx <- lapply(coloc_csets_original$cos_variables, function(variable) {
       missing <- intersect(variable, missing_variables)

@@ -408,9 +408,10 @@ check_null_post <- function(cb_obj,
         } else {
           total_obj <- diff(range(cb_obj$cb_model[[j]]$obj_path))
         }
-        check_cs_change[i, j] <- change / total_obj
+        check_cs_change[i, j] <- if (isTRUE(change == 0)) 0 else change / total_obj
         cs_change[i, j] <- change
-        max_change[i, j] <- total_obj >= cb_obj$cb_model[[j]]$check_null_max
+        # No-reference grouping tests for an effect directly; |r| shrinks with N at fixed Z.
+        max_change[i, j] <- identical(ref_label_j, "No_ref") || total_obj >= cb_obj$cb_model[[j]]$check_null_max
       }
     }
   }
@@ -636,19 +637,41 @@ get_cos_evidence <- function(cb_obj, coloc_out, data_info) {
   for (i in 1:n_cos) {
     w <- avWeight[[i]]
     outcomes <- coloc_out$coloc_outcomes[[i]]
-    # most likely cos
-    cos <- get_cos_config(w, outcomes, weight_fudge_factor = cb_obj$cb_model_para$weight_fudge_factor, 
-                          use_entropy = cb_obj$cb_model_para$use_entropy,
-                          residual_correlation = cb_obj$cb_model_para$residual_correlation,
-                          coverage = cb_obj$cb_model_para$coverage)
-    profile_change_outcome <- sapply(outcomes, function(outcome_idx) {
-      get_outcome_profile_change(outcome_idx, cos, cb_obj, check_null_max)
-    })
-    normalization_evidence[[i]] <- get_normalization_evidence(
-      profile_change = profile_change_outcome,
-      null_max = check_null_max[outcomes],
-      outcomes, outcome_names
-    )
+    para <- cb_obj$cb_model_para
+    refs <- cb_obj$cb_data$dict[outcomes]
+    if (any(sapply(refs, function(d) identical(cb_obj$cb_data$data[[d]]$ref_label, "No_ref")))) {
+      prob <- get_share_prob(get_lbf_no_LD(cb_obj$cb_model, cb_obj$cb_data, outcomes))
+      # Cache independent evidence for a later conversion to uCoS, in output variant order.
+      pos <- match(data_info$variables, para$variables)
+      w_out <- w[pos, , drop = FALSE]
+      colnames(w_out) <- sub("^Y", "outcome", colnames(w_out))
+      own <- lapply(outcomes, function(l) {
+        get_cos_config(w_out, l, para$weight_fudge_factor, para$use_entropy,
+                       para$residual_correlation, para$coverage)
+      })
+      alone <- get_ucos_evidence(cb_obj, list(
+        ucos = lapply(own, function(s) pos[s]), outcome = outcomes,
+        outcome_name = outcome_names[outcomes]
+      ))
+      # Sharing has prior odds 1:2 against no effect or an independent effect.
+      df <- data.frame(outcomes_index = outcomes, relative_logLR = stats::qlogis(prob) + log(2),
+                       npc_outcome = prob, ucos_relative_logLR = alone$relative_logLR,
+                       ucos_npc_outcome = alone$npc_outcome,
+                       ucos_set = vapply(own, function(s) paste(sort(as.integer(s)), collapse = ","), ""))
+      rownames(df) <- outcome_names[outcomes]
+      normalization_evidence[[i]] <- df[order(-df$relative_logLR), ]
+    } else {
+      cos <- get_cos_config(w, outcomes, para$weight_fudge_factor, para$use_entropy,
+                            para$residual_correlation, para$coverage)
+      profile_change_outcome <- sapply(outcomes, function(outcome_idx) {
+        get_outcome_profile_change(outcome_idx, cos, cb_obj, check_null_max)
+      })
+      normalization_evidence[[i]] <- get_normalization_evidence(
+        profile_change = profile_change_outcome,
+        null_max = check_null_max[outcomes],
+        outcomes, outcome_names
+      )
+    }
 
     # - calculate normalization probability of colocalization (NPC)
     npuc <- get_npuc(normalization_evidence[[i]]$npc_outcome)
