@@ -688,8 +688,8 @@ test_that("X_ref works with effect_est and effect_se input", {
 # ============================================================================
 
 test_that("get_LD_jk and get_LD_jk1_jk2 dispatch correctly for X_ref", {
-  get_LD_jk <- get("get_LD_jk", envir = asNamespace("colocboost"))
-  get_LD_jk1_jk2 <- get("get_LD_jk1_jk2", envir = asNamespace("colocboost"))
+  get_LD_jk <- get("get_LD_jk", envir = environment(colocboost))
+  get_LD_jk1_jk2 <- get("get_LD_jk1_jk2", envir = environment(colocboost))
   
   set.seed(42)
   n_ref <- 50

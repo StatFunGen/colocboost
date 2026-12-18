@@ -102,6 +102,20 @@ test_that("colocboost runs in LD-free mode correctly", {
   expect_equal(result_ld_free$data_info$n_outcomes, 2)
 })
 
+test_that("LD-free delta normalizes Bayes factors across separated variants", {
+  z <- c(0, 4, 0, -4, 1)
+  delta <- boost_KL_delta(z, NULL, func_simplex = "only_z2z", ref_label = "No_ref", update_jk = 2)
+  # With W = 15, the alternative has standard deviation sqrt(1 + W) = 4.
+  bf <- dnorm(z, sd = 4) / dnorm(z)
+  expect_equal(delta, bf / sum(bf))
+})
+
+test_that("LD-free delta remains finite for extreme Z scores", {
+  delta <- boost_KL_delta(c(0, 50, 0, -50), NULL, func_simplex = "only_z2z",
+                          ref_label = "No_ref", update_jk = 2)
+  expect_equal(delta, c(0, 0.5, 0, 0.5))
+})
+
 # Test 2: One iteration mode with LD
 test_that("colocboost runs in one iteration mode correctly", {
   # Run colocboost with LD matrix but M=1

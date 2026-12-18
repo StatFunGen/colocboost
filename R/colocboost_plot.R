@@ -518,9 +518,9 @@ get_input_plot <- function(cb_output, plot_cos_idx = NULL,
         ucos_hits <- lapply(ucos_hits, function(hit) x$pos[hit])
       }
       # check inclusion of other options
-      select_ucos <- 1:length(ucos)
+      select_ucos <- seq_along(ucos)
       if (!is.null(plot_ucos_idx)) {
-        if (length(setdiff(plot_cos_idx, select_ucos)) != 0) {
+        if (length(setdiff(plot_ucos_idx, select_ucos)) != 0) {
           stop("Please check plot_ucos_idx!")
         }
         select_ucos <- plot_ucos_idx

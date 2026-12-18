@@ -48,14 +48,59 @@ make_coordinate_ucos_result <- function() {
   result
 }
 
+get_input_plot <- get("get_input_plot", envir = environment(colocboost_plot))
+
 test_that("coordinate plots map appended uCoS indices to genomic positions", {
-  plot_input <- suppressWarnings(colocboost:::get_input_plot(
+  plot_input <- suppressWarnings(get_input_plot(
     make_coordinate_ucos_result(),
     plot_ucos = TRUE,
+    plot_ucos_idx = 1L,
     variant_coord = TRUE
   ))
 
   expect_equal(plot_input$cos[["ucos1:y2"]], c(200, 300))
   expect_equal(plot_input$cos_hits[["ucos1:y2"]], 200)
   expect_true(all(plot_input$cos[["ucos1:y2"]] %in% plot_input$x$pos))
+})
+
+test_that("plot_ucos_idx rejects an index outside the available uCoS", {
+  expect_error(
+    suppressWarnings(get_input_plot(make_coordinate_ucos_result(),
+                                   plot_ucos = TRUE, plot_ucos_idx = 2L)),
+    "Please check plot_ucos_idx!"
+  )
+})
+
+test_that("plot_all_outcome draws every trait when both CoS and uCoS are absent", {
+  ss <- data.frame(variant = paste0("chr1:", 100 * seq_len(100), ":A:G"),
+                   z = seq(0.1, 0.5, length.out = 100), n = 1000)
+  expect_warning(fit <- colocboost(sumstat = list(ss, ss), output_level = 2), "Without LD")
+  expect_null(fit$cos_details)
+  expect_null(fit$ucos_details)
+
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off(), add = TRUE)
+  panels <- 0L
+  old_hook <- getHook("plot.new")
+  setHook("plot.new", function() panels <<- panels + 1L, action = "replace")
+  on.exit(setHook("plot.new", old_hook, action = "replace"), add = TRUE)
+  expect_warning(colocboost_plot(fit, plot_all_outcome = TRUE), "No colocalized effects")
+  expect_equal(panels, 2L)
+})
+
+test_that("missing BP coordinates report the first five names and use variant indices", {
+  ss <- data.frame(variant = paste0("rs", seq_len(100)), z = 0, n = 1000)
+  ss$z[10] <- 9
+  expect_warning(fit <- colocboost(sumstat = list(ss, ss)), "Without LD")
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off(), add = TRUE)
+  expect_message(
+    colocboost_plot(fit),
+    paste0("Base-pair coordinates were not detected for all variables. ",
+           "First five variable names: rs1, rs2, rs3, rs4, rs5. Plotting variants by index."),
+    fixed = TRUE
+  )
+  input <- suppressMessages(get_input_plot(fit, variant_coord = TRUE))
+  expect_equal(input$x$pos, seq_len(100))
+  expect_equal(input$cos[[1]], 10)
 })

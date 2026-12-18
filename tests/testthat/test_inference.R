@@ -161,6 +161,116 @@ test_that("get_robust_colocalization filters results correctly", {
   expect_error(suppressWarnings(get_robust_colocalization(cb_res, pvalue_cutoff = 0.05)), NA)
 })
 
+filter_sumstat <- function(z, index = 10L) {
+  scores <- numeric(100)
+  scores[index] <- z
+  data.frame(variant = paste0("rs", seq_along(scores)), z = scores, n = 1000)
+}
+
+test_that("repeated filtering preserves all evidence but scores only retained traits", {
+  ss <- list(A = filter_sumstat(6), B = filter_sumstat(7), C = filter_sumstat(4.5))
+  expect_warning(
+    fit <- colocboost(sumstat = ss, outcome_names = names(ss), pvalue_cutoff = NULL),
+    "Without LD"
+  )
+  evidence <- fit$cos_details$cos_outcomes_npc
+  expect_setequal(rownames(evidence[[1]]), names(ss))
+  ab <- evidence[[1]][c("A", "B"), "npc_outcome"]
+  expected <- 1 - max(ab) * (1 - min(ab))
+
+  filtered <- get_robust_colocalization(fit, pvalue_cutoff = 1e-6)
+  for (res in list(filtered, get_robust_colocalization(filtered))) {
+    expect_identical(res$cos_details$cos_outcomes_npc, evidence)
+    expect_equal(unname(res$cos_details$cos_npc), expected)
+    expect_equal(unname(res$cos_details$cos_min_npc_outcome), min(ab))
+    expect_equal(res$cos_summary$colocalized_outcomes, "A; B")
+    expect_equal(res$cos_summary$cos_npc, round(expected, 4))
+    expect_equal(res$cos_summary$min_npc_outcome, round(min(ab), 4))
+  }
+})
+
+test_that("removing an earlier CoS preserves the surviving CoS ID and evidence", {
+  ss <- list(A = filter_sumstat(5), B = filter_sumstat(5),
+             C = filter_sumstat(9, 80), D = filter_sumstat(8, 80))
+  expect_warning(
+    fit <- colocboost(sumstat = ss, outcome_names = names(ss), pvalue_cutoff = NULL),
+    "Without LD"
+  )
+  expect_equal(fit$cos_summary$colocalized_outcomes, c("A; B", "C; D"))
+  filtered <- get_robust_colocalization(fit, pvalue_cutoff = 1e-8)
+  again <- get_robust_colocalization(filtered)
+  expect_identical(again$cos_details$cos_outcomes_npc, fit$cos_details$cos_outcomes_npc)
+  expect_equal(again$cos_summary$cos_id, fit$cos_summary$cos_id[2])
+  expect_equal(again$cos_summary$colocalized_outcomes, "C; D")
+  expect_equal(again$cos_details$cos_npc, fit$cos_details$cos_npc[2])
+  expect_equal(again$cos_summary, filtered$cos_summary)
+})
+
+test_that("residual correlation is applied only to surviving CoS", {
+  ss <- list(A = filter_sumstat(5), B = filter_sumstat(5),
+             C = filter_sumstat(9, 80), D = filter_sumstat(8, 80))
+  rc <- 0.3^abs(outer(1:4, 1:4, "-"))
+  expect_warning(
+    fit <- colocboost(sumstat = ss, outcome_names = names(ss),
+                      residual_correlation = rc, pvalue_cutoff = NULL),
+    "Without LD"
+  )
+  expect_equal(fit$cos_summary$colocalized_outcomes, c("A; B", "C; D"))
+  filtered <- get_robust_colocalization(fit, residual_correlation = rc, pvalue_cutoff = 1e-8)
+  expect_equal(filtered$cos_summary$colocalized_outcomes, "C; D")
+  expect_equal(filtered$cos_summary$cos_id, fit$cos_summary$cos_id[2])
+  expect_equal(filtered$cos_details$cos_npc, fit$cos_details$cos_npc[2])
+  expect_equal(filtered$cos_details$cos_vcp, fit$cos_details$cos_vcp[2])
+  expect_identical(filtered$cos_details$cos_outcomes_npc, fit$cos_details$cos_outcomes_npc)
+})
+
+test_that("colocboost can remove all CoS with residual correlation", {
+  ss <- list(A = filter_sumstat(5), B = filter_sumstat(5))
+  expect_warning(
+    fit <- colocboost(sumstat = ss, outcome_names = names(ss),
+                      residual_correlation = diag(2), pvalue_cutoff = 1e-8),
+    "Without LD"
+  )
+  expect_s3_class(fit, "colocboost")
+  expect_null(fit$cos_summary)
+  expect_null(fit$cos_details)
+  expect_null(fit$vcp)
+})
+
+test_that("a CoS converted to uCoS keeps the surviving trait's evidence", {
+  ss <- list(A = filter_sumstat(5), B = filter_sumstat(5),
+             C = filter_sumstat(9, 80), D = filter_sumstat(5, 80))
+  expect_warning(
+    fit <- colocboost(sumstat = ss, outcome_names = names(ss), output_level = 3,
+                      pvalue_cutoff = NULL),
+    "Without LD"
+  )
+  # Drop A and B together, and retain C even when its evidence is not the first row.
+  evidence <- fit$cos_details$cos_outcomes_npc[[2]]
+  fit$cos_details$cos_outcomes_npc[[2]] <- evidence[c("D", "C"), ]
+  filtered <- get_robust_colocalization(fit, pvalue_cutoff = 1e-8)
+  ucos <- filtered$ucos_details$ucos_outcomes_npc
+  expect_equal(ucos$outcome, "C")
+  expect_equal(ucos$outcomes_index, 3)
+  expect_equal(ucos$relative_logLR, evidence["C", "relative_logLR"])
+  expect_equal(ucos$npc_outcome, evidence["C", "npc_outcome"])
+  robust <- get_robust_ucos(filtered, npc_outcome_cutoff = 0.5)
+  expect_equal(robust$ucos_details$ucos_outcomes_npc$outcome, "C")
+})
+
+test_that("get_cos_summary filters the right CoS after focal ordering", {
+  ss <- list(A = filter_sumstat(5), B = filter_sumstat(6),
+             C = filter_sumstat(9, 80), D = filter_sumstat(8, 80))
+  expect_warning(
+    fit <- colocboost(sumstat = ss, outcome_names = names(ss), focal_outcome_idx = 3,
+                      pvalue_cutoff = NULL),
+    "Without LD"
+  )
+  expect_equal(get_cos_summary(fit)$colocalized_outcomes, c("C; D", "A; B"))
+  expect_equal(get_cos_summary(fit, interest_outcome = "A")$colocalized_outcomes, "A; B")
+  expect_equal(get_cos_summary(fit, interest_outcome = "C")$colocalized_outcomes, "C; D")
+})
+
 test_that("get_robust_colocalization handles validation and early return branches", {
 
   cb_res <- generate_cos_test_result()

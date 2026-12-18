@@ -251,14 +251,20 @@ get_robust_colocalization <- function(cb_output,
 
   cos_details <- cb_output$cos_details
   coloc_outcome_index <- coloc_outcome <- list()
+  single_evidence <- list()
   colocset_names <- cos_min_npc_outcome <- cos_npc <- c()
+  # The CoS prefix stays stable when filtering changes the trait suffix or drops an earlier CoS.
+  cos_ids <- sub(":.*", "", names(cos_details$cos$cos_index))
+  npc_idx <- match(cos_ids, sub(":.*", "", names(cos_details$cos_outcomes_npc)))
   for (i in 1:length(cos_details$cos$cos_index)) {
-    cos_npc_config <- cos_details$cos_outcomes_npc[[i]]
+    cos_npc_config <- cos_details$cos_outcomes_npc[[npc_idx[i]]]
     npc_outcome <- cos_npc_config$npc_outcome
-    pos_pass <- which(npc_outcome >= npc_outcome_cutoff & npc_outcome > 0)
+    # Keep the full evidence table, but only score traits still in this CoS.
+    cos_trait <- cos_details$cos_outcomes$outcome_index[[i]]
+    pos_pass <- which(cos_npc_config$outcomes_index %in% cos_trait &
+                      npc_outcome >= npc_outcome_cutoff & npc_outcome > 0)
     if (!is.null(pvalue_cutoff)) {
       cos_tmp <- cos_details$cos$cos_index[[i]]
-      cos_trait <- cos_details$cos_outcomes$outcome_index[[i]]
       minPV <- sapply(cos_trait, function(tmp) {
         z <- cb_output$data_info$z[[tmp]][cos_tmp]
         pv <- pchisq(z^2, 1, lower.tail = FALSE)
@@ -284,10 +290,15 @@ get_robust_colocalization <- function(cb_output,
         cos_npc[i] <- 1 - get_npuc(npc_outcome[pos_pass])
       } else {
         cos_npc[i] <- 0 # since single-trait remain
+        # Capture the surviving trait before removing or renumbering CoS rows.
+        single_evidence[[cos_ids[i]]] <- data.frame(
+          outcome = rownames(cos_npc_config)[pos_pass],
+          cos_npc_config[pos_pass, , drop = FALSE]
+        )
       }
       coloc_outcome_index[[i]] <- sort(cos_npc_config$outcomes_index[pos_pass])
       coloc_outcome[[i]] <- rownames(cos_npc_config)[pos_pass]
-      colocset_names[i] <- paste0("cos", i, ":", paste0(paste0("y", coloc_outcome_index[[i]]), collapse = "_"))
+      colocset_names[i] <- paste0(cos_ids[i], ":", paste0(paste0("y", coloc_outcome_index[[i]]), collapse = "_"))
       if (grepl("merged", names(cos_details$cos$cos_index)[i])) {
         colocset_names[i] <- paste0(colocset_names[i], ":merged")
       }
@@ -303,15 +314,24 @@ get_robust_colocalization <- function(cb_output,
   cos_details$cos_min_npc_outcome <- cos_min_npc_outcome
   cos_details$cos_npc <- cos_npc
 
+  # Empty CoS have no outcome indices for the residual correlation matrix.
+  remove <- grep("remove", colocset_names)
+  if (length(remove)) {
+    cb_output$cos_details <- cos_details
+    cb_output <- remove_cos(cb_output, remove_idx = remove)
+    cos_details <- cb_output$cos_details
+    if (is.null(cos_details)) {
+      cb_output$cos_summary <- NULL
+      class(cb_output) <- "colocboost"
+      return(cb_output)
+    }
+    colocset_names <- colocset_names[-remove]
+  }
+
   # - VCP
   cos_weights <- lapply(1:length(cos_details$cos_outcomes$outcome_index), function(idx) {
     w <- cos_details$cos_weights[[idx]]
     config_idx <- cos_details$cos_outcomes$outcome_index[[idx]]
-    if (length(config_idx) == 1) {
-      if (config_idx == 0) {
-        return(matrix(1, nrow = nrow(cos_details$cos_weights[[idx]])))
-      }
-    }
     w_outcome <- colnames(w)
     w_outcome_idx <- as.integer(gsub("^(outcome|Y)", "", w_outcome))
     pos <- which(!is.na(match(w_outcome_idx, config_idx)))
@@ -362,26 +382,12 @@ get_robust_colocalization <- function(cb_output,
   cos_details$cos_top_variables <- coloc_hits
   cb_output$cos_details <- cos_details
 
-  # remove CoS does not include outcomes pass npc_outcome_cutoff
-  remove <- grep("remove", colocset_names)
-  cb_output <- remove_cos(cb_output, remove_idx = remove)
-  cos_details <- cb_output$cos_details
-
   # remove CoS only with one trait
   n_outcome <- sapply(cos_details$cos_outcomes$outcome_index, length)
   single <- which(n_outcome == 1)
   if (length(single)!=0){
     # organize results
-    ucos_outcomes_npc <- data.frame(
-      outcome = unlist(cos_details$cos_outcomes$outcome_name[single]),
-      outcomes_index = unlist(cos_details$cos_outcomes$outcome_index[single]),
-      relative_logLR = sapply(single, function(ss){
-        cos_details$cos_outcomes_npc[[ss]]$relative_logLR[1]
-      }),
-      npc_outcome = sapply(single, function(ss){
-        cos_details$cos_outcomes_npc[[ss]]$npc_outcome[1]
-      })
-    )
+    ucos_outcomes_npc <- do.call(rbind, single_evidence)
     rownames(ucos_outcomes_npc) <- names(cos_details$cos$cos_index[single])
     ww <- cos_details$cos_weights[single]
     names(ww) <- names(cos_details$cos$cos_index[single])
@@ -896,7 +902,6 @@ get_cos_summary <- function(cb_output,
         all(sapply(tt, length) != 0)
       })
       summary_table$focal_outcome <- ifelse(if.focal, focal_outcome, FALSE)
-      summary_table <- summary_table[order(summary_table$focal_outcome == "FALSE"), ]
       if (sum(if.focal) == 0) {
         warning("No colocalization with focal outcomes.")
       }
@@ -917,6 +922,9 @@ get_cos_summary <- function(cb_output,
       } else {
         warning("Interest outcome is not in the analysis outcomes, please check.")
       }
+    }
+    if (length(focal_outcome_idx) != 0) {
+      summary_table <- summary_table[order(summary_table$focal_outcome == "FALSE"), ]
     }
   } else {
     summary_table <- NULL
