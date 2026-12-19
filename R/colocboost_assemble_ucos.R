@@ -33,10 +33,8 @@ colocboost_assemble_ucos <- function(cb_obj_single,
   } else if (ncol(temp) == 1 | nrow(temp) == 1) {
     weights <- as.vector(weights)
     avWeight <- weights
-    temp <- order(weights, decreasing = T)
-    confidence_sets <- temp[1:min(which(cumsum(weights[temp]) > coverage))]
-    evidence_strength <- sum(weights[confidence_sets])
-    confidence_sets <- list(unique(confidence_sets))
+    confidence_sets <- get_in_cos(weights, coverage)
+    evidence_strength <- sum(weights[confidence_sets[[1]]])
 
     # ----- null filtering
     res_temp <- check_null_post(cb_obj_single, confidence_sets,
@@ -48,13 +46,7 @@ colocboost_assemble_ucos <- function(cb_obj_single,
     cs_change <- res_temp$cs_change
     is_non_null <- res_temp$is_non_null
 
-    if (length(is_non_null) > 0) {
-      confidence_sets <- confidence_sets
-      evidence_strength <- evidence_strength
-      cs_change <- cs_change
-    } else {
-      confidence_sets <- NULL
-    }
+    if (!length(is_non_null)) confidence_sets <- NULL
 
     # --- filter 3: purity
     if (length(confidence_sets) != 0) {
@@ -68,17 +60,13 @@ colocboost_assemble_ucos <- function(cb_obj_single,
         ref_label = cb_data$data[[1]]$ref_label
       ), 1, 3)
       purity <- as.data.frame(purity)
-      colnames(purity) <- c("min_abs_corr", "mean_abs_corr", "median_abs_corr")
+      colnames(purity) <- c("min_abs_corr", "max_abs_corr", "median_abs_corr")
       if (is.null(median_abs_corr)) {
         is_pure <- (purity[, 1] >= min_abs_corr)
       } else {
         is_pure <- (purity[, 1] >= min_abs_corr | purity[, 3] >= median_abs_corr)
       }
       if (is_pure) {
-        confidence_sets <- confidence_sets
-        evidence_strength <- evidence_strength
-        cs_change <- cs_change
-        purity <- purity
         row_names <- "ucos1"
         names(confidence_sets) <- row_names
         rownames(purity) <- row_names
@@ -117,7 +105,6 @@ colocboost_assemble_ucos <- function(cb_obj_single,
     cormat <- get_cormat(t(weights))
     hc <- hclust(as.dist(1 - cormat))
     n_cluster <- get_n_cluster(hc, cormat, min_cluster_corr = min_cluster_corr)$n_cluster
-    # n_cluster = 6
     index <- cutree(hc, n_cluster)
     B <- sapply(1:n_cluster, function(t) as.numeric(index == t))
     B <- as.matrix(B)
@@ -152,8 +139,7 @@ colocboost_assemble_ucos <- function(cb_obj_single,
     for (mm in 1:ncol(B)) {
       av <- avWeight[, mm]
       if (sum(av) != 0) {
-        temp <- order(av, decreasing = T)
-        confidence_sets[[fl]] <- temp[1:min(which(cumsum(avWeight[, mm][temp]) > coverage))]
+        confidence_sets[[fl]] <- get_in_cos(av, coverage)[[1]]
         avWeight_csets[[fl]] <- av
         fl <- fl + 1
       }
@@ -249,7 +235,6 @@ colocboost_assemble_ucos <- function(cb_obj_single,
         }
         is.between <- (min_between > min_abs_corr) * (abs(max_between - 1) < tol) * (ave_between > median_cos_abs_corr)
         if (sum(is.between) != 0) {
-          # potential_merged <- find_merged_csets(is.between)
           temp <- sapply(1:nrow(is.between), function(x) {
             tt <- c(x, which(is.between[x, ] != 0))
             return(paste0(sort(tt), collapse = ";"))
@@ -310,7 +295,7 @@ colocboost_assemble_ucos <- function(cb_obj_single,
           )
       }
       purity <- as.data.frame(purity)
-      colnames(purity) <- c("min_abs_corr", "mean_abs_corr", "median_abs_corr")
+      colnames(purity) <- c("min_abs_corr", "max_abs_corr", "median_abs_corr")
       if (is.null(median_abs_corr)) {
         is_pure <- which(purity[, 1] >= min_abs_corr)
       } else {

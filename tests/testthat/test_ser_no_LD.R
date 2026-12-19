@@ -121,6 +121,37 @@ test_that("a CoS reduced to one outcome is scored on the set it reports (two var
   expect_true("A" %in% get_robust_ucos(converted, npc_outcome_cutoff = 0.5)$ucos_details$ucos_outcomes_npc$outcome)
 })
 
+test_that("a converted uCoS uses the surviving trait's unsharpened weights", {
+  # The leading weight is 0.92, but raising weights to 1.5 would push it above 0.95.
+  ss <- list(A = ser_trait(c(10, 9.75), c(10L, 80L)), B = ser_trait(5), C = ser_trait(8, 50L))
+  native <- ser_fit(ss[c("A", "C")], pvalue_cutoff = NULL)
+  fit <- ser_fit(ss, pvalue_cutoff = NULL)
+  for (factor in c(1.5, 3)) {
+    converted <- ser_filter(fit, pvalue_cutoff = 1e-8, weight_fudge_factor = factor)
+    u <- converted$ucos_details
+    i <- which(u$ucos_outcomes_npc$outcome == "A")
+    expect_setequal(u$ucos$ucos_variables[[i]], c("rs10", "rs80"))
+    expect_equal(ser_npc(converted, "A"), ser_npc(native, "A"), tolerance = 1e-10)
+  }
+})
+
+test_that("native and converted uCoS include all ties at the coverage boundary", {
+  ss <- list(A = ser_trait(c(10, 9.68, 9.68), c(10L, 80L, 81L)),
+             B = ser_trait(5), C = ser_trait(8, 50L))
+  native <- ser_fit(ss[c("A", "C")], pvalue_cutoff = NULL)
+  converted <- ser_filter(ser_fit(ss, pvalue_cutoff = NULL), pvalue_cutoff = 1e-8)
+  for (fit in list(native, converted)) {
+    u <- fit$ucos_details
+    i <- which(u$ucos_outcomes_npc$outcome == "A")
+    expect_setequal(u$ucos$ucos_index[[i]], c(10L, 80L, 81L))
+  }
+  expect_equal(ser_npc(native, "A"), ser_npc(converted, "A"), tolerance = 1e-10)
+  # Exact equality at the leading weight must not pull in the next variant.
+  exact <- ser_fit(ss[c("A", "C")], pvalue_cutoff = NULL,
+                   coverage = native$ucos_details$ucos_weight[[1]][10, 1])
+  expect_equal(exact$ucos_details$ucos$ucos_index[[1]], 10L)
+})
+
 test_that("changed settings invalidate cached evidence only if the reported set changes", {
   ss <- list(A = ser_trait(c(10, 9.95), c(10L, 80L)), B = ser_trait(5, 10L), C = ser_trait(8, 50L))
   fit <- ser_fit(ss, pvalue_cutoff = NULL)
@@ -193,6 +224,19 @@ test_that("only observed variants contribute to SER weights and sharing", {
   expect_equal(ev[c("A", "B"), "npc_outcome"], get_share_prob(lbf))
 })
 
+test_that("padding both traits with missing Z scores cannot create a no-LD CoS", {
+  a <- ser_trait(c(8, 8.06), c(10, 80))
+  b <- ser_trait(c(8, 8.06), c(10, 50))
+  pad <- data.frame(variant = paste0("rs", 101:130), z = NA_real_, n = 1000)
+  expect_null(ser_fit(list(A = a, B = b))$cos_summary)
+  expect_warning(
+    expect_warning(fit <- ser_fit(list(A = rbind(a, pad), B = rbind(b, pad))), "dataset 1 contains NA"),
+    "dataset 2 contains NA"
+  )
+  expect_identical(fit$data_info$variables, a$variant)
+  expect_null(fit$cos_summary)
+})
+
 test_that("filtering a no-LD CoS rechecks sharing without the discarded trait", {
   ss <- list(A = ser_trait(c(8, 8.15), c(10, 80)), B = ser_trait(c(8, 8.15), c(10, 50)),
              C = ser_trait(3.2), D = ser_trait(9, 31), E = ser_trait(9, 31), F = ser_trait(9, 97))
@@ -233,6 +277,14 @@ test_that("reduced SER scores distinguish missing variants from observed zero Z 
   expect_identical(x$cos_details$cos_outcomes_npc, fit$cos_details$cos_outcomes_npc)
   expect_null(ser_filter(x, npc_outcome_cutoff = 0.983)$cos_summary)
   expect_null(ser_filter(fit, cos_npc_cutoff = 0.983, pvalue_cutoff = 1e-6)$cos_summary)
+
+  ss$B <- rbind(ser_trait(p = 5, index = 1:5, z = NA_real_), ss$B)
+  expect_warning(with_na <- ser_fit(ss, pvalue_cutoff = NULL), "dataset 2 contains NA")
+  expect_identical(with_na$cos_details$ser_missing, fit$cos_details$ser_missing)
+  expect_equal(with_na$cos_details$cos_weights, fit$cos_details$cos_weights)
+  reduced <- ser_filter(with_na, pvalue_cutoff = 1e-6)
+  expect_equal(reduced$cos_details$cos_npc, x$cos_details$cos_npc)
+  expect_identical(ser_filter(reduced)$cos_summary, x$cos_summary)
 })
 
 test_that("a failed reduced SER group keeps its supported subgroup", {
@@ -252,6 +304,13 @@ test_that("a failed reduced SER group keeps its supported subgroup", {
   }
 })
 
+test_that("a zero GLS exponent cannot give mass to a missing variant", {
+  rc <- matrix(c(1, 0.5, 0.5, 0.5, 1, 0, 0.5, 0, 1), 3)
+  w <- cbind(outcome1 = c(1, 0), outcome2 = c(0.4, 0.6), outcome3 = c(0.4, 0.6))
+  # The GLS exponents are proportional to (0, 0.5, 0.5); avoid 0^0 for variant 2.
+  expect_equal(get_integrated_weight(w, residual_correlation = rc), c(1, 0))
+})
+
 test_that("negative GLS exponents cannot give mass to unsupported variants", {
   rc <- matrix(c(1, 0.6, 0.6, 0.6, 1, 0, 0.6, 0, 1), 3)
   w <- cbind(outcome1 = c(0, 0.7, 0.3), outcome2 = c(0.2, 0.4, 0.4),
@@ -262,7 +321,7 @@ test_that("negative GLS exponents cannot give mass to unsupported variants", {
   expect_equal(get_integrated_weight(w, residual_correlation = rc), c(0, supported / sum(supported)))
   disjoint <- diag(3)
   colnames(disjoint) <- colnames(w)
-  expect_error(get_integrated_weight(disjoint, residual_correlation = rc), "No variant")
+  expect_equal(get_integrated_weight(disjoint, residual_correlation = rc), numeric(3))
   for (z in c(8, 40)) {
     d <- ser_trait(z, p = 101)
     fit <- ser_fit(list(A = d[-90, ], B = d, C = d), residual_correlation = rc)
@@ -315,6 +374,17 @@ test_that("mixed input uses SER sharing for a group with a no-reference trait", 
   expect_equal(default_fit$diagnostic_details$cb_model_para$update_status[, 1], c(1, 1, 1, 0))
   expect_equal(default_fit$cos_summary$colocalized_outcomes, "A; B; C")
   expect_equal(default_fit$ucos_details$ucos_outcomes_npc$outcome, "D")
+
+  mixed_fit <- function(s) {
+    expect_warning(x <- colocboost(X = X, Y = Y, sumstat = s, outcome_names = LETTERS[1:4]),
+                   "Without LD")
+    x
+  }
+  missing <- list(C = ser_trait(8, p = 101), D = ser_trait(8, 80, p = 101))
+  missing$C$z[90] <- NA_real_
+  expect_warning(with_na <- mixed_fit(missing), "dataset 1 contains NA")
+  missing$C <- missing$C[-90, ]
+  expect_identical(with_na, mixed_fit(missing))
 
   expect_warning(
     fit <- colocboost(X = X, Y = Y, sumstat = ss, outcome_names = LETTERS[1:4],

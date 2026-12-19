@@ -548,7 +548,6 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
         }
       }
     }
-    # keep_variable_individual <- lapply(yx_dict, function(i) keep_variable_individual[[i]] )
     if (any(sapply(X, anyNA))) {
       warning("Error: Input X must not contain missing values.")
       return(NULL)
@@ -663,24 +662,27 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       }
     }
     
-    # Remove NA for sumstat$variant columns - add on
-    sumstat <- lapply(seq_along(sumstat), function(i) {
+    # Omit missing Z scores per trait so alignment records them in variable_miss.
+    for (i in seq_along(sumstat)) {
       xx <- sumstat[[i]]
       if (anyNA(xx$variant)) {
         warning(paste("Removed variant with NA from sumstat", i))
-        xx = as.data.frame(xx[!is.na(xx$variant), , drop = FALSE])
+        xx <- xx[!is.na(xx$variant), , drop = FALSE]
       }
-      return(xx)
-    })
-    # Remove duplicates and report: if duplicate variant in summary statistics
-    sumstat <- lapply(seq_along(sumstat), function(i) {
-      xx <- sumstat[[i]]
+      if ("z" %in% names(xx) && anyNA(xx$z)) {
+        xx <- xx[!is.na(xx$z), , drop = FALSE]
+        if (nrow(xx) == 0L) {
+          warning("Summary statistic dataset ", i, " has no observed Z scores.")
+          return(NULL)
+        }
+        warning("Summary statistic dataset ", i, " contains NA values in z; omitting these variants for this outcome.")
+      }
       if (anyDuplicated(xx$variant)) {
         warning(paste("Removed duplicate variants from sumstat", i))
-        xx = as.data.frame(xx[!duplicated(xx$variant), , drop = FALSE])
+        xx <- xx[!duplicated(xx$variant), , drop = FALSE]
       }
-      return(xx)
-    })
+      sumstat[[i]] <- xx
+    }
     ############### Done! Check summary level data ###########################
     
     ############### Check input of LD or reference X_ref ###########################
@@ -727,6 +729,18 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
         if (any(is.na(num_na))){
           warning("Error: Input LD must not contain missing values (NA).")
           return(NULL)
+        }
+        for (i in seq_along(LD)) {
+          if (nrow(LD[[i]]) != ncol(LD[[i]])) {
+            warning("LD matrix ", i, " must be square.")
+            return(NULL)
+          }
+          ids <- colnames(LD[[i]])
+          if (is.null(rownames(LD[[i]]))) rownames(LD[[i]]) <- ids
+          if (!identical(unname(rownames(LD[[i]])), unname(ids)) || anyNA(ids) || anyDuplicated(ids)) {
+            warning("LD matrix ", i, " must have matching, unique row and column names.")
+            return(NULL)
+          }
         }
         ref_list <- LD
         ref_label <- "LD"
@@ -818,21 +832,15 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       }
       
       # -- Filter variants for each sumstat
-      get_ref_variants <- function(ref_mat) colnames(ref_mat)
-      ref_ncol <- function(ref_mat) ncol(ref_mat)
       for (i in seq_along(sumstat)) {
-        # Get sumstat variants (adjust field name based on your data structure)
         sumstat_variants <- sumstat[[i]]$variant
         n_total <- length(sumstat_variants)
         # Get LD/X_ref variants
         ld_idx <- sumstatLD_dict[i]
-        current_ref <- ref_list[[ld_idx]]
-        ld_variants <- get_ref_variants(current_ref)
+        ld_variants <- colnames(ref_list[[ld_idx]])
         if (is.null(ld_variants)) {
-          if (ncol(current_ref) != n_total){
-            warning('Error: ', ref_label, ' matrix ', ld_idx, ' has no variant names. Please ensure all ', ref_label, ' matrices have variant names.')
-            return(NULL)
-          }
+          warning('Error: ', ref_label, ' matrix ', ld_idx, ' has no variant names. Please ensure all ', ref_label, ' matrices have variant names.')
+          return(NULL)
         }
         # Find common variants
         common_variants <- intersect(sumstat_variants, ld_variants)
@@ -846,7 +854,6 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
             warning('Error: Sumstat data ', i, ' is empty after filtering. Please check variant in sumstat data! Returning NULL!')
             return(NULL)
           }
-          # Filter all relevant fields - ADJUST THESE FIELD NAMES TO YOUR DATA
           sumstat[[i]] <- sumstat[[i]][keep_idx, , drop = FALSE]
         }
       }
@@ -898,15 +905,9 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       } else {
         z <- summstat_tmp[, "z"]
       }
-      if (anyNA(z)) {
-        warning(paste("summary statistic dataset", i.summstat, "contains NA values that are replaced with 0"))
-        z[is.na(z)] <- 0
-      }
       
       # - check N
-      if (!("n" %in% colVar)) {
-        z <- z
-      } else {
+      if ("n" %in% colVar) {
         n <- summstat_tmp[, "n"]
         n <- as.numeric(na.omit(n)) # add hoc
         if (!all(n > 1)) {

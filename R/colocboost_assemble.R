@@ -117,10 +117,7 @@ colocboost_assemble <- function(cb_obj,
     avWeight_ucos_each <- ucos_outcome <- c()
     for (i in 1:L) {
       pos.each.single <- which((colSums(update) == 1) * (update[i, ] == 1) + (update[i, ] == -1) == 1)
-      pos.each.all <- which(update[i, ] != 0)
-      # - if length(pos.each.all) = 1, idea check lfsr
       if (length(pos.each.single) >= 1) {
-        pos_temp <- match(pos.each.single, pos.each.all)
         cb_obj_single <- list(
           "cb_data" = list(),
           "cb_model" = cb_obj$cb_model[i],
@@ -233,7 +230,6 @@ colocboost_assemble <- function(cb_obj,
     class(cb_output) <- "colocboost"
 
     ### - extract summary table
-    focal_outcome_idx <- cb_obj$cb_model_para$focal_outcome_idx
     summary_table <- get_cos_summary(cb_output)
     cb_output <- c(cb_output, list(cos_summary = summary_table))
     cb_output <- cb_output[c("cos_summary", "vcp", "cos_details", "data_info", "model_info")]

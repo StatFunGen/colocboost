@@ -160,7 +160,6 @@ colocboost_workhorse <- function(cb_data,
             M_i <- length(cb_model[[i]]$profile_loglike_each)
             stop1 <- abs(cb_model[[i]]$profile_loglike_each[M_i] - cb_model[[i]]$profile_loglike_each[M_i - 1]) /
               cb_model[[i]]$profile_loglike_each[M_i - 1] < cb_model[[i]]$stop_thresh
-            # stop2 = tail(abs(diff(cb_model[[i]]$obj_path)), n=1) < cb_model[[i]]$stop_thresh
             multiple_testing_correction <- get_multiple_testing_correction(
               z = cb_model[[i]]$z, miss_idx = cb_data$data[[i]]$variable_miss,
               func_multi_test = func_multi_test,

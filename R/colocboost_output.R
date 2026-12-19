@@ -231,7 +231,9 @@ get_robust_colocalization <- function(cb_output,
       cb_output$ucos_details$cos_ucos_purity <- lapply(cb_output$ucos_details$cos_ucos_purity,
         function(m) m[-remove_idx, , drop = FALSE])
     }
-    cos_details$cos_top_variables <- cos_details$cos_top_variables[-remove_idx, , drop = FALSE]
+    hit_ids <- sub("\\.[0-9]+$", "", rownames(cos_details$cos_top_variables))
+    keep_hits <- !hit_ids %in% names(cos_details$cos$cos_index)[remove_idx]
+    cos_details$cos_top_variables <- cos_details$cos_top_variables[keep_hits, , drop = FALSE]
     cos_details$cos$cos_index <- cos_details$cos$cos_index[-remove_idx]
     cos_details$cos$cos_variables <- cos_details$cos$cos_variables[-remove_idx]
     cos_details$cos_outcomes$outcome_index <- cos_details$cos_outcomes$outcome_index[-remove_idx]
@@ -249,11 +251,6 @@ get_robust_colocalization <- function(cb_output,
     cb_output$cos_details <- cos_details
     return(cb_output)
   }
-  get_npuc <- function(npc_outcome) {
-    max_idx <- which.max(npc_outcome)
-    npc_outcome[max_idx] * prod(1 - npc_outcome[-max_idx])
-  }
-
   cos_details <- cb_output$cos_details
   coloc_outcome_index <- coloc_outcome <- list()
   single_evidence <- list()
@@ -325,7 +322,7 @@ get_robust_colocalization <- function(cb_output,
         )
       }
       coloc_outcome_index[[i]] <- sort(cos_npc_config$outcomes_index[pos_pass])
-      coloc_outcome[[i]] <- rownames(cos_npc_config)[pos_pass]
+      coloc_outcome[[i]] <- cb_output$data_info$outcome_info$outcome_names[coloc_outcome_index[[i]]]
       colocset_names[i] <- paste0(cos_ids[i], ":", paste0(paste0("y", coloc_outcome_index[[i]]), collapse = "_"))
       if (grepl("merged", names(cos_details$cos$cos_index)[i])) {
         colocset_names[i] <- paste0(colocset_names[i], ":merged")
@@ -431,23 +428,39 @@ get_robust_colocalization <- function(cb_output,
   single <- which(n_outcome == 1)
   if (length(single)!=0){
     # A cached single-trait score is valid only for the variant set used at fit time.
-    ucos_outcomes_npc <- do.call(rbind, lapply(single, function(ss) {
-      ev <- single_evidence[[sub(":.*", "", colocset_names[ss])]]
-      if (!is.null(ev$ucos_set)) {
-        idx <- cos_details$cos$cos_index[[ss]]
-        same_set <- identical(ev$ucos_set, paste(sort(as.integer(idx)), collapse = ","))
-        ev$relative_logLR <- if (same_set) ev$ucos_relative_logLR else NA_real_
-        ev$npc_outcome <- if (same_set) ev$ucos_npc_outcome else NA_real_
+    ucos_outcomes_npc <- vector("list", length(single))
+    for (k in seq_along(single)) {
+      ss <- single[k]
+      id <- sub(":.*", "", colocset_names[ss])
+      ev <- single_evidence[[id]]
+      cached <- cos_details$ucos_cache[[id]]
+      idx <- cos_re_idx[[ss]]
+      key <- paste(sort(as.integer(idx)), collapse = ",")
+      if (!is.null(cached)) {
+        ev <- cached[match(ev$outcomes_index, cached$outcomes_index), , drop = FALSE]
+      } else if (!is.null(ev$ucos_set)) {
+        ev$relative_logLR <- ev$ucos_relative_logLR
+        ev$npc_outcome <- ev$ucos_npc_outcome
       }
-      ev[, c("outcome", "outcomes_index", "relative_logLR", "npc_outcome"), drop = FALSE]
-    }))
+      same_set <- identical(ev$ucos_set, key)
+      if (!is.null(cached)) {
+        for (stat in names(cos_details$cos_purity)) {
+          value <- if (same_set) ev[[stat]] else NA_real_
+          cos_details$cos_purity[[stat]][ss, ss] <- if (length(idx) == 1L) 1 else value
+        }
+      }
+      if (!is.null(ev$ucos_set) && !same_set) {
+        ev$relative_logLR <- ev$npc_outcome <- NA_real_
+      }
+      ucos_outcomes_npc[[k]] <- ev[, c("outcome", "outcomes_index", "relative_logLR", "npc_outcome"), drop = FALSE]
+    }
+    ucos_outcomes_npc <- do.call(rbind, ucos_outcomes_npc)
     if (anyNA(ucos_outcomes_npc$npc_outcome)) {
-      warning("Without LD, the filtered uCoS differs from the set scored during fitting. ",
+      warning(if (!is.null(cos_details$ser_missing)) "Without LD, the " else "The ",
+              "filtered uCoS differs from the set scored during fitting. ",
               "Its evidence is NA. Use the original coverage and weight settings.")
     }
     rownames(ucos_outcomes_npc) <- names(cos_details$cos$cos_index[single])
-    ww <- cos_details$cos_weights[single]
-    names(ww) <- names(cos_details$cos$cos_index[single])
     
     if (length(single) == length(n_outcome)){
       # - all remaining the single outcome
@@ -465,6 +478,9 @@ get_robust_colocalization <- function(cb_output,
       )
     }
     
+    # Like native uCoS, keep the first maximum per event, not per row.
+    top <- coloc_hits[match(colocset_names[single], sub("\\.[0-9]+$", "", coloc_hits_names)), , drop = FALSE]
+    rownames(top) <- colocset_names[single]
     ucos_from_cos <- list(
       "ucos" = list(
         "ucos_index" = cos_details$cos$cos_index[single],
@@ -474,8 +490,8 @@ get_robust_colocalization <- function(cb_output,
         "outcome_index" = cos_details$cos_outcomes$outcome_index[single],
         "outcome_name" = cos_details$cos_outcomes$outcome_name[single]
       ),
-      "ucos_weight" = ww,
-      "ucos_top_variables" = cos_details$cos_top_variables[single, , drop = FALSE],
+      "ucos_weight" = cos_details$cos_weights[single],
+      "ucos_top_variables" = top,
       "ucos_purity" = list(
         "min_abs_cor" = as.matrix(cos_details$cos_purity$min_abs_cor)[single, single, drop = FALSE],
         "median_abs_cor" = as.matrix(cos_details$cos_purity$median_abs_cor)[single, single, drop = FALSE],
@@ -487,14 +503,10 @@ get_robust_colocalization <- function(cb_output,
     cb_output <- remove_cos(cb_output, remove_idx = single)
     # merge ucos_from_cos into ucos_details if applicable
     message("There are ", length(single), " uCoS generated after filtering the robust colocalization.")
-    if (!("ucos_details" %in% names(cb_output))) {
+    if (is.null(cb_output$ucos_details)) {
       cb_output$ucos_details <- ucos_from_cos
     } else {
-      if (is.null(cb_output$ucos_details)){
-        cb_output$ucos_details <- ucos_from_cos
-      } else {
-        cb_output$ucos_details <- merge_ucos_details(cb_output$ucos_details, ucos_from_cos)
-      }
+      cb_output$ucos_details <- merge_ucos_details(cb_output$ucos_details, ucos_from_cos)
     }
   }
     
@@ -922,8 +934,8 @@ get_cos_summary <- function(cb_output,
     }
     coloc_outcome <- lapply(cb_output$cos_details$cos_outcomes$outcome_index, function(idx) analysis_outcome[idx])
     coloc_sets <- cb_output$cos_details$cos$cos_index
-    if (!is.null(cb_output$cos_warnings)) {
-      message(cb_output$cos_warnings$warning_message)
+    if (!is.null(cb_output$cos_details$cos_warnings)) {
+      message(cb_output$cos_details$cos_warnings$warning_message)
     }
     vcp <- as.numeric(cb_output$vcp)
 
@@ -953,11 +965,8 @@ get_cos_summary <- function(cb_output,
     focal_outcome_idx <- which(cb_output$data_info$outcome_info$is_focal)
     if (length(focal_outcome_idx) != 0) {
       focal_outcome <- analysis_outcome[focal_outcome_idx]
-      tmp <- sapply(focal_outcome, function(tmp) grep(paste0(tmp, "\\b"), analysis_outcome))
-      if.focal <- sapply(coloc_outcome, function(cp) {
-        tt <- sapply(focal_outcome, function(tmp) grep(paste0(tmp, "\\b"), cp))
-        all(sapply(tt, length) != 0)
-      })
+      if.focal <- vapply(cb_output$cos_details$cos_outcomes$outcome_index,
+                         function(idx) all(focal_outcome_idx %in% idx), logical(1))
       summary_table$focal_outcome <- ifelse(if.focal, focal_outcome, FALSE)
       if (sum(if.focal) == 0) {
         warning("No colocalization with focal outcomes.")
@@ -965,20 +974,14 @@ get_cos_summary <- function(cb_output,
     }
     # - if extract only interest outcome colocalization
     if (!is.null(interest_outcome)) {
-      tmp <- sapply(interest_outcome, function(tmp) grep(paste0(tmp, "\\b"), analysis_outcome))
-      if (all(sapply(tmp, length) != 0)) {
-        if.interest <- sapply(coloc_outcome, function(cp) {
-          tt <- sapply(interest_outcome, function(tmp) grep(paste0(tmp, "\\b"), cp))
-          all(sapply(tt, length) != 0)
-        })
-        summary_table$interest_outcome <- paste0(interest_outcome, collapse = "; ")
-        summary_table <- summary_table[which(if.interest), ]
-        if (sum(if.interest) == 0) {
-          warning("No colocalization with interest outcomes.")
-        }
-      } else {
+      if.interest <- vapply(coloc_outcome, function(cp) any(cp %in% interest_outcome), logical(1))
+      if (!all(interest_outcome %in% analysis_outcome)) {
         warning("Interest outcome is not in the analysis outcomes, please check.")
+      } else if (!any(if.interest)) {
+        warning("No colocalization with interest outcomes.")
       }
+      summary_table$interest_outcome <- paste(interest_outcome, collapse = "; ")
+      summary_table <- summary_table[if.interest, ]
     }
     if (length(focal_outcome_idx) != 0) {
       summary_table <- summary_table[order(summary_table$focal_outcome == "FALSE"), ]
@@ -1252,63 +1255,55 @@ get_cos <- function(cb_output, coverage = 0.95, X = NULL, Xcorr = NULL, n_purity
 get_integrated_weight <- function(weights, weight_fudge_factor = 1.5, 
                                   use_entropy = FALSE,
                                   residual_correlation = NULL) {
+  if (ncol(weights) == 1L) return(weights[, 1L])
   
-  # Collapse duplicate outcome columns by geometric mean (only if RE is given
-  # and colnames are parseable as "outcomeN" or "YN").
-  if (!is.null(residual_correlation) && !is.null(colnames(weights))) {
+  # A zero in any repeated column must remain outside the shared support.
+  if (!is.null(residual_correlation)) {
     idx <- as.integer(sub("^(outcome|Y)", "", colnames(weights)))
     if (anyDuplicated(idx)) {
       uniq <- unique(idx)
-      weights <- sapply(uniq, function(k) {
+      weights <- do.call(cbind, lapply(uniq, function(k) {
         cols <- which(idx == k)
         if (length(cols) == 1) weights[, cols]
-        else exp(rowMeans(log(pmax(weights[, cols, drop = FALSE], 1e-300))))
-      })
-      colnames(weights) <- paste0("outcome", uniq)
+        else exp(rowMeans(log(weights[, cols, drop = FALSE])))
+      }))
       idx <- uniq
+      if (length(idx) == 1L) {
+        w <- weights[, 1L]
+        return(if (any(w > 0)) w / sum(w) else w)
+      }
     }
   }
-  
+
   L <- ncol(weights)
-  
-  if (is.null(residual_correlation)){
-    if (use_entropy){
-      h <- apply(weights, 2, function(w) { w <- w[w > 0]; -sum(w * log(w)) })
-      h <- h + mean(h)
-      alpha <- if (sum(h) > 0) h / sum(h) else rep(1 / L, L)
-    } else {
-      alpha <- rep(1 / L, L)
-    }
-  } else {
-    idx <- as.integer(sub("^(outcome|Y)", "", colnames(weights)))
-    RE_inv <- solve(residual_correlation[idx, idx, drop = FALSE])
-    v <- if (use_entropy) {
-      h <- apply(weights, 2, function(w) { w <- w[w > 0]; -sum(w * log(w)) })
-      h + mean(h)                    # same soft floor
-    } else {
-      rep(1, L)
-    }
-    if (sum(v) == 0) v <- rep(1, L)
-    alpha <- as.numeric(RE_inv %*% v)
-    alpha <- alpha / sum(alpha)
-    # With negative GLS exponents, zero weights must not turn into infinite support.
-    if (any(alpha < 0)) {
-      supported <- rowSums(weights > 0) == L
-      if (!any(supported)) stop("No variant has positive weight across all outcomes.")
-      log_av <- log(weights[supported, , drop = FALSE]) %*% (weight_fudge_factor * alpha)
-      av <- numeric(nrow(weights))
-      av[supported] <- exp(log_av - matrixStats::logSumExp(as.numeric(log_av)))
-      return(av)
-    }
+  alpha <- rep(1, L)
+  if (use_entropy) {
+    h <- apply(weights, 2, function(w) { w <- w[w > 0]; -sum(w * log(w)) })
+    if (sum(h) > 0) alpha <- h + mean(h)
   }
-  av <- apply(weights, 1, function(w) prod(w^(weight_fudge_factor * alpha)))
-  return(av / sum(av))
+  if (!is.null(residual_correlation)) {
+    alpha <- as.numeric(solve(residual_correlation[idx, idx, drop = FALSE]) %*% alpha)
+  }
+  alpha <- alpha / sum(alpha)
+  supported <- rowSums(weights > 0) == L
+  if (!any(supported)) return(numeric(nrow(weights)))
+  if (all(alpha > 0)) {
+    av <- apply(weights, 1, function(w) prod(w^(weight_fudge_factor * alpha)))
+    total <- sum(av)
+    if (total > 0 && all(av[supported] >= .Machine$double.xmin)) return(av / total)
+  }
+  # Normalize on shared support for underflow or nonpositive GLS exponents.
+  log_av <- log(weights[supported, , drop = FALSE]) %*% (weight_fudge_factor * alpha)
+  av <- numeric(nrow(weights))
+  av[supported] <- exp(log_av - matrixStats::logSumExp(as.numeric(log_av)))
+  return(av)
 }
 
 #' Extract CoS based on coverage
 #' @keywords cb_get_functions
 #' @noRd
 get_in_cos <- function(weights, coverage = 0.95) {
+  if (all(weights == 0)) return(list(integer(0)))
   # Get indices in decreasing weight order
   temp <- order(weights, decreasing = TRUE)
   weights_ordered <- weights[temp]
@@ -1455,7 +1450,7 @@ merge_ucos_details <- function(ucos_details, ucos_from_cos) {
     nm <- names(src$ucos$ucos_index)
     if (is.data.frame(p)) {
       col_map <- c("min_abs_cor"    = "min_abs_corr",
-                   "max_abs_cor"    = "mean_abs_corr",
+                   "max_abs_cor"    = "max_abs_corr",
                    "median_abs_cor" = "median_abs_corr")
       stat_col <- col_map[[stat]]
       if (is.null(stat_col) || !(stat_col %in% colnames(p))) return(NULL)

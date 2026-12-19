@@ -92,7 +92,6 @@ colocboost_update <- function(cb_model, cb_model_para, cb_data) {
     exp_abs_cor <- delta * exp(exp_term / tau)
     weights <- obj_ld * exp_abs_cor / sum(exp_abs_cor)
     weights <- weights / sum(weights)
-    # cb_model[[i]]$weights_path <- rbind(cb_model[[i]]$weights_path, as.vector(weights))
     cb_model[[i]]$weights_path <- c(cb_model[[i]]$weights_path, list(as.vector(weights)))
     ########## END: MAIN CALCULATION ###################
 
@@ -199,8 +198,6 @@ boost_KL_delta <- function(z, ld_feature,
                            lambda = 0.5, 
                            ref_label = "LD",
                            update_jk = NULL) {
-  # if (!is.null(n)){ z <- z * sqrt( (n-1)/(z^2+n-2) ) }
-
 
   if (func_simplex == "Range_Z") {
     z2z <- lambda * 0.5 * z^2 + (1 - lambda) * abs(z)
@@ -238,7 +235,6 @@ boost_check_stop <- function(cb_model, cb_model_para, pos_stop, stop_no_coverage
   lfsr_each <- sapply(pos_stop, function(i) cb_model[[i]]$stop_null < cb_model_para$multi_test_max)
   pos_need_more <- which(iter_each <= 10 & lfsr_each)
 
-  # pos_need_more <- which(iter_each <= 10)
   if (length(pos_need_more) == 0) {
     # --- stop all pos_stop outcomes
     cb_model_para$update_y[pos_stop] <- 0

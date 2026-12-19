@@ -137,13 +137,17 @@ colocboost_plot <- function(cb_output, y = "log10p",
     args <- list(...)
     args <- c(args, cb_plot_init[c("xlab", "ylab")])
     args$col <- cb_plot_init$bg
+    # Match on variant indices, since multiple variants can share a BP.
+    visible <- seq_along(cb_plot_init$x)
     if (is.null(grange)) {
       args$x <- cb_plot_init$x
       y <- cb_plot_init$y
     } else {
+      visible <- visible[grange]
       args$x <- cb_plot_init$x[grange]
       y <- lapply(cb_plot_init$y, function(yy) yy[grange])
     }
+    panel_idx <- function(idx) which(visible %in% idx)
     args$pch <- cb_plot_init$pch
     args$cex.axis <- cb_plot_init$axis_size
     args$cex.lab <- cb_plot_init$lab_size
@@ -159,11 +163,11 @@ colocboost_plot <- function(cb_output, y = "log10p",
     # - begin plotting
     coloc_cos <- cb_plot_input$cos
     outcomes <- cb_plot_input$outcomes
+    p_focal <- which(cb_output$data_info$outcome_info$is_focal)
     if (length(y)==1) outcome_idx <- 1
-    if (plot_all_outcome){
+    if (plot_all_outcome && length(y) > 1L) {
       outcome_idx <- 1:length(y)
       if (!is.null(cb_plot_input$focal_outcome)) {
-        p_focal <- grep(cb_plot_input$focal_outcome, outcomes)
         outcome_idx <- c(p_focal, setdiff(outcome_idx, p_focal))
       }
     } else {
@@ -181,17 +185,12 @@ colocboost_plot <- function(cb_output, y = "log10p",
           }
           outcome_idx <- 1:length(y)
         } else {
-          n.coloc <- length(coloc_cos)
-          coloc_index <- cb_plot_input$coloc_index
-          outcome_idx <- Reduce(union, coloc_index)
+          outcome_idx <- Reduce(union, cb_plot_input$coloc_index)
         }
         if (!is.null(cb_plot_input$focal_outcome)) {
-          p_focal <- grep(cb_plot_input$focal_outcome, outcomes)
-          include_focal <- sapply(cb_plot_input$coloc_index, function(ci) {
-            p_focal %in% ci
-          })
+          include_focal <- vapply(cb_plot_input$coloc_index, function(ci) all(p_focal %in% ci), logical(1))
           if (any(include_focal)) {
-            coloc_index <- cb_plot_input$coloc_index[order(include_focal == "FALSE")]
+            coloc_index <- cb_plot_input$coloc_index[order(!include_focal)]
             coloc_index <- Reduce(union, coloc_index)
             outcome_idx <- c(p_focal, setdiff(coloc_index, p_focal))
           }
@@ -222,7 +221,7 @@ colocboost_plot <- function(cb_output, y = "log10p",
         args$xaxt <- "n"
         do.call(plot, args)
         axis(1, at = args$x, labels = FALSE)
-        text(x = args$x, y = par("usr")[3] - 0.1, labels = cb_plot_init$xtext, srt = 45, adj = 1, xpd = TRUE)
+        text(x = args$x, y = par("usr")[3] - 0.1, labels = cb_plot_init$xtext[visible], srt = 45, adj = 1, xpd = TRUE)
       } else {
         do.call(plot, args)
       }
@@ -235,84 +234,53 @@ colocboost_plot <- function(cb_output, y = "log10p",
       
       # mark variables in CoS to colocalized outcomes
       if (!is.null(coloc_cos)) {
-        n.coloc <- length(coloc_cos)
         coloc_index <- cb_plot_input$coloc_index
-        if (length(y)==1){coloc_index = lapply(coloc_index, function(i) 1 )}
-        legend_text <- list(col = vector())
-        legend_text$col <- head(cb_plot_init$col, n.coloc)
-        
-        # check which coloc set for this outcome
-        p.coloc <- sapply(coloc_index, function(idx) sum(idx == iy) != 0)
-        p.coloc <- which(as.logical(unlist(p.coloc)))
-        coloc_cos.idx <- coloc_cos[p.coloc]
+        p.coloc <- if (length(y) == 1L) seq_along(coloc_cos) else
+          which(vapply(coloc_index, function(idx) iy %in% idx, logical(1)))
         for (i.cs in p.coloc) {
           # add the points with specific color
-          cs <- as.numeric(coloc_cos[[i.cs]])
-          x0 <- intersect(args$x, cs)
-          y1 <- args$y[match(x0, args$x)]
-          points(x0, y1, pch = 21, bg = legend_text$col[i.cs], col = NA, cex = 2.5, lwd = 2.5)
+          pos <- panel_idx(coloc_cos[[i.cs]])
+          points(args$x[pos], args$y[pos], pch = 21, bg = cb_plot_init$col[i.cs], col = NA, cex = 2.5, lwd = 2.5)
           if (show_top_variables) {
             # add the hits points with "red"
-            cs_hits <- as.numeric(cb_plot_input$cos_hits[[i.cs]])
-            x_hits <- intersect(args$x, cs_hits)
-            y_hits <- args$y[match(x_hits, args$x)]
-            points(x_hits, y_hits, pch = 21, bg = legend_text$col[i.cs], col = "#E31A1C", cex = 3, lwd = 3)
+            pos <- panel_idx(cb_plot_input$cos_hits[[i.cs]])
+            points(args$x[pos], args$y[pos], pch = 21, bg = cb_plot_init$col[i.cs], col = "#E31A1C", cex = 3, lwd = 3)
           }
         }
         
         # mark variables in CoS to uncolocalized outcomes
         uncoloc <- cb_plot_input$uncoloc
         if (!is.null(uncoloc)) {
-          p.uncoloc <- sapply(uncoloc$outcome_to_uncoloc, function(idx) sum(idx == iy) != 0)
-          p.uncoloc <- which(p.uncoloc)
-          shape_col <- texts_col <- c()
-          for (i.uncoloc in p.uncoloc) {
-            uncoloc_outcome <- uncoloc$outcome_to_uncoloc[[i.uncoloc]]
-            if (iy %in% uncoloc_outcome) {
-              # add the points with specific color
-              cs <- as.numeric(uncoloc$cos_to_uncoloc[[i.uncoloc]])
-              x0 <- intersect(args$x, cs)
-              y1 <- args$y[match(x0, args$x)]
-              points(x0, y1,
-                     pch = 4, col = adjustcolor(legend_text$col[uncoloc$cos_idx_to_uncoloc[i.uncoloc]], alpha.f = 0.4),
-                     cex = 1.5, lwd = 1.5
-              )
-              shape_col <- c(shape_col, adjustcolor(legend_text$col[uncoloc$cos_idx_to_uncoloc[i.uncoloc]], alpha.f = 1))
-              texts_col <- c(texts_col, adjustcolor(legend_text$col[uncoloc$cos_idx_to_uncoloc[i.uncoloc]], alpha.f = 0.8))
-            }
+          p.uncoloc <- which(vapply(uncoloc$outcome_to_uncoloc, function(idx) iy %in% idx, logical(1)))
+          cols <- cb_plot_init$col[uncoloc$cos_idx_to_uncoloc[p.uncoloc]]
+          for (k in seq_along(p.uncoloc)) {
+            pos <- panel_idx(uncoloc$cos_to_uncoloc[[p.uncoloc[k]]])
+            points(args$x[pos], args$y[pos], pch = 4, col = adjustcolor(cols[k], alpha.f = 0.4),
+                   cex = 1.5, lwd = 1.5)
           }
-          texts <- unlist(sapply(names(uncoloc$outcome_to_uncoloc), function(name) {
-            positions <- which(uncoloc$outcome_to_uncoloc[[name]] == iy)
-            if(length(positions) > 0) {
-              return(uncoloc$cos_uncoloc_texts[[name]][positions])
-            } else {
-              return(NULL)
-            }
-          }))
-          if (length(texts) == 0) {
-            next
+          texts <- uncoloc$cos_uncoloc_texts[p.uncoloc]
+          if (length(texts) > 0) {
+            # Get current plot area coordinates
+            usr <- par("usr")
+            x_pos <- usr[1] + cb_plot_init$cos_legend_pos[1] * (usr[2] - usr[1])  # 5% from left edge
+            y_pos <- usr[3] + cb_plot_init$cos_legend_pos[2] * (usr[4] - usr[3])  # 50% from bottom edge
+            legend(x = x_pos, y = y_pos, texts,
+                   bty = "n", col = cols, text.col = adjustcolor(cols, alpha.f = 0.8),
+                   cex = 1.5, pt.cex = 1.5, pch = 4, x.intersp = cos_legend_pos[3], y.intersp = cos_legend_pos[4]
+            )
           }
-          
-          # Get current plot area coordinates
-          usr <- par("usr")
-          x_pos <- usr[1] + cb_plot_init$cos_legend_pos[1] * (usr[2] - usr[1])  # 5% from left edge
-          y_pos <- usr[3] + cb_plot_init$cos_legend_pos[2] * (usr[4] - usr[3])  # 50% from bottom edge
-          legend(x = x_pos, y = y_pos, texts,
-                 bty = "n", col = shape_col, text.col = texts_col,
-                 cex = 1.5, pt.cex = 1.5, pch = 4, x.intersp = cos_legend_pos[3], y.intersp = cos_legend_pos[4]
-          )
         }
       }
       if (add_highlight) {
-        for (iii in 1:length(add_highlight_idx)) {
+        for (pos in panel_idx(add_highlight_idx)) {
           if ( !(add_highlight_style %in% c("vertical_lines", "star")) ){
             message("add_highlight_style is not 'vertical_lines' and 'star', defaulting to 'vertical_lines'")
             add_highlight_style = "vertical_lines"
           }
           if (add_highlight_style == "vertical_lines"){
-            abline(v = add_highlight_idx[iii], col = "#E31A1C", lwd = 1.5, lty = "dashed")
+            abline(v = args$x[pos], col = "#E31A1C", lwd = 1.5, lty = "dashed")
           } else if (add_highlight_style == "star") {
-            points(add_highlight_idx[iii], args$y[match(add_highlight_idx[iii],args$x)], 
+            points(args$x[pos], args$y[pos],
                    pch = 8, col = "#E31A1C", lwd = 2, lty = "dashed", cex = 2.5)
           } 
           
@@ -413,7 +381,6 @@ get_input_plot <- function(cb_output, plot_cos_idx = NULL,
     if_focal <- rep(TRUE, length(cb_output$cos_details$cos$cos_variables))
   }
   # extract coloc_cos
-  coloc_variables <- cb_output$cos_details$cos$cos_variables
   coloc_cos <- cb_output$cos_details$cos$cos_index
   coloc_index <- cb_output$cos_details$cos_outcomes$outcome_index
   # top_variables
@@ -459,7 +426,6 @@ get_input_plot <- function(cb_output, plot_cos_idx = NULL,
         }
       }
     }
-    coloc_variables <- coloc_variables[select_cs]
     coloc_cos <- coloc_cos[select_cs]
     coloc_index <- coloc_index[select_cs]
     coloc_hits <- coloc_hits[select_cs]
@@ -476,19 +442,10 @@ get_input_plot <- function(cb_output, plot_cos_idx = NULL,
   }
   # extract x axis
   if (variant_coord) {
-    variable.info <- do.call(rbind, lapply(variables, function(variable) strsplit(variable, ":")[[1]]))
-    chrom <- as.numeric(sapply(variable.info[, 1], function(ss) strsplit(ss, "chr")[[1]][2]))
-    x <- data.frame(
-      "chrom" = chrom,
-      "pos" = as.numeric(variable.info[, 2])
-    )
-    coloc_cos <- lapply(coloc_cos, function(cos) x$pos[cos])
-    coloc_hits <- lapply(coloc_hits, function(cos) x$pos[cos])
+    chrom <- sub("^chr", "", vapply(variable_parts, `[[`, character(1), 1L))
+    x <- data.frame(chrom = chrom, pos = bp)
   } else {
-    x <- data.frame(
-      "chrom" = NA,
-      "pos" = c(1:length(variables))
-    )
+    x <- data.frame(chrom = NA, pos = seq_along(variables))
   }
   plot_input <- list(
     "outcomes" = analysis_outcome,
@@ -513,10 +470,6 @@ get_input_plot <- function(cb_output, plot_cos_idx = NULL,
       ucos <- ucos_details$ucos$ucos_index
       ucos_outcome_index <- ucos_details$ucos_outcomes$outcome_index
       ucos_hits <- lapply(ucos, function(x) x[[1]])
-      if (variant_coord) {
-        ucos <- lapply(ucos, function(cos) x$pos[cos])
-        ucos_hits <- lapply(ucos_hits, function(hit) x$pos[hit])
-      }
       # check inclusion of other options
       select_ucos <- seq_along(ucos)
       if (!is.null(plot_ucos_idx)) {
@@ -561,91 +514,32 @@ get_input_plot <- function(cb_output, plot_cos_idx = NULL,
     }
   }
   
-  # check if plot cos to uncolocalized outcome
-  # use the updated coloc_cos and related components from plot_input if available
-  coloc_cos <- plot_input$cos
-  coloc_index <- plot_input$coloc_index
-  coloc_hits <- plot_input$cos_hits
-  if (show_cos_to_uncoloc & !is.null(coloc_cos)) {
-    if (is.null(show_cos_to_uncoloc_idx)) {
-      cos_to_uncoloc <- coloc_cos
-      cos_idx_to_uncoloc <- 1:length(coloc_index)
-      if (is.null(show_cos_to_uncoloc_outcome)) {
-        message("Show all CoSs to uncolocalized outcomes.")
-        outcome_to_uncoloc <- lapply(coloc_index, function(cidx) {
-          setdiff(1:length(analysis_outcome), cidx)
-        })
-      } else {
-        message("Show all CoSs to uncolocalized outcomes ", paste(show_cos_to_uncoloc_outcome, collapse = ","))
-        outcome_to_uncoloc <- lapply(coloc_index, function(cidx) {
-          setdiff(show_cos_to_uncoloc_outcome, cidx)
-        })
-      }
+  # Only overlay a selected event on panels outside its trait configuration.
+  if (show_cos_to_uncoloc && length(plot_input$cos)) {
+    idx <- show_cos_to_uncoloc_idx
+    if (is.null(idx)) idx <- seq_along(plot_input$cos)
+    if (!all(idx %in% seq_along(plot_input$cos))) {
+      warning("There are only ", length(plot_input$cos), " CoS in this region. ",
+              "Cannot show the ordered ", paste(idx, collapse = ","), " CoS, which does not exist")
     } else {
-      if (show_cos_to_uncoloc_idx > length(coloc_cos)) {
-        warning(
-          "There are only ", length(coloc_cos), " CoS in this region. ",
-          "Cannot show the ordered ", paste(show_cos_to_uncoloc_idx, collapse = ","),
-          " CoS, which does not exist"
+      panels <- show_cos_to_uncoloc_outcome
+      if (is.null(panels)) panels <- seq_along(analysis_outcome)
+      targets <- lapply(plot_input$coloc_index[idx], function(traits) setdiff(panels, traits))
+      keep <- lengths(targets) > 0L
+      idx <- idx[keep]
+      if (length(idx)) {
+        labels <- ifelse(plot_input$select_cos[idx] > ncos,
+                         "Uncolocalized effect (uCoS)", "Uncolocalized effect (CoS)")
+        plot_input$uncoloc <- list(
+          outcome_to_uncoloc = targets[keep],
+          cos_to_uncoloc = plot_input$cos[idx],
+          cos_idx_to_uncoloc = idx,
+          cos_uncoloc_texts = labels
         )
-        outcome_to_uncoloc <- cos_to_uncoloc <- cos_idx_to_uncoloc <- NULL
-      } else {
-        cos_idx_to_uncoloc <- show_cos_to_uncoloc_idx
-        cos_to_uncoloc <- coloc_cos[show_cos_to_uncoloc_idx]
-        if (is.null(show_cos_to_uncoloc_outcome)) {
-          message(
-            "Show the ordered ", paste(cos_idx_to_uncoloc, collapse = ","),
-            " CoS for all uncolocalized outcomes."
-          )
-          outcome_to_uncoloc <- sapply(show_cos_to_uncoloc_idx, function(idx) {
-            l <- list(setdiff(1:length(analysis_outcome), coloc_index[[idx]]))
-            names(l) <- names(coloc_index[idx])
-            return(l)
-          })
-        } else {
-          message(
-            "Show the ordered ", paste(cos_idx_to_uncoloc, collapse = ","),
-            " CoS for outcomes ", paste(show_cos_to_uncoloc_outcome, collapse = ",")
-          )
-          outcome_to_uncoloc <- sapply(show_cos_to_uncoloc_idx, function(idx) {
-            l <- list(setdiff(show_cos_to_uncoloc_outcome, coloc_index[[idx]]))
-            names(l) <- names(coloc_index[idx])
-            return(l)
-          })
-        }
       }
     }
-    if (!is.null(outcome_to_uncoloc)) {
-      cos_uncoloc_texts <- lapply(1:length(outcome_to_uncoloc), function(idx){
-        cname <- names(outcome_to_uncoloc)[idx]
-        if (grepl("^ucos", cname)){
-          texts_tmp <- "Uncolocalized effect (uCoS)"
-        } else {
-          texts_tmp <- "Uncolocalized effect (CoS)"
-        }
-        return(rep(texts_tmp, length(outcome_to_uncoloc[[idx]])))
-      })
-      names(cos_uncoloc_texts) <- names(outcome_to_uncoloc)
-    } else {
-      cos_uncoloc_texts <- NULL
-    }
-    draw_uncoloc <- sapply(outcome_to_uncoloc, length) != 0
-    if (any(draw_uncoloc)) {
-      pos <- which(draw_uncoloc)
-      outcome_to_uncoloc <- outcome_to_uncoloc[pos]
-      cos_to_uncoloc <- cos_to_uncoloc[pos]
-      cos_idx_to_uncoloc <- cos_idx_to_uncoloc[pos]
-      cos_uncoloc_texts <- cos_uncoloc_texts[pos]
-    }
-    uncoloc <- list(
-      "outcome_to_uncoloc" = outcome_to_uncoloc,
-      "cos_to_uncoloc" = cos_to_uncoloc,
-      "cos_idx_to_uncoloc" = cos_idx_to_uncoloc,
-      "cos_uncoloc_texts" = cos_uncoloc_texts
-    )
-    plot_input$uncoloc <- uncoloc
   }
-  
+
   class(plot_input) <- "colocboost"
   return(plot_input)
 }
@@ -671,12 +565,6 @@ plot_initial <- function(cb_plot_input, y = "log10p",
   args$bg <- points_color
   if (is.null(cos_color)) {
     
-    # cos_color <- c(
-    #   "#377EB8", "#E69F00", "#33A02C", "#984EA3", "#F46D43",
-    #   "#A65628", "#1F4E79", "#B2182B", "#D73027", "#F781BF",
-    #   "#4DAF4A", "#E41A1C", "#FF7F00", "#6A3D9A", "#1B7837",
-    #   "#E6AB02", "#542788", "#74ADD1", "#A50F15", "#01665E"
-    # )
     cos_color <- c(
       # Original 20 colors (preserved exactly)
       "#377EB8", "#E69F00", "#33A02C", "#984EA3", "#F46D43",
@@ -720,9 +608,6 @@ plot_initial <- function(cb_plot_input, y = "log10p",
       "#D5D8DC", "#BDC3C7", "#95A5A6", "#7F8C8D", "#17202A",
       "#808080", "#A9A9A9", "#C0C0C0", "#696969", "#778899"
     )
-    
-    
-    # cos_color <- c("#1F70A9", "#33A02C", "#CAB2D6", "#EA7827")
   }
   args$col <- cos_color[cb_plot_input$select_cos]
   
@@ -817,13 +702,6 @@ plot_initial <- function(cb_plot_input, y = "log10p",
   # - set legend text position and format
   args$outcome_legend_pos <- outcome_legend_pos
   args$outcome_legend_size <- outcome_legend_size
-  if (outcome_legend_pos == "right") {
-    args$outcome_legend_angle <- 90
-  } else if (outcome_legend_pos == "left") {
-    args$outcome_legend_angle <- 270
-  } else {
-    args$outcome_legend_angle <- 0
-  }
   args$cos_legend_pos <- cos_legend_pos
   
   return(args)

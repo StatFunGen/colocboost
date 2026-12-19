@@ -243,6 +243,29 @@ w_purity <- function(weights, X = NULL, Xcorr = NULL, N = NULL, n = 100, coverag
 }
 
 
+# Screening excludes the set, whereas CoS and uCoS evidence retain only the set.
+# The caller selects the coefficients; the loss and missing-variant mapping agree.
+get_cs_profile <- function(cs_beta, ref, trait) {
+  n <- trait$N
+  if (!is.null(ref$X)) {
+    return(mean((trait$Y - ref$X %*% as.matrix(cs_beta))^2) * n / (n - 1))
+  }
+  scale <- if (is.null(n)) 1 else n - 1
+  if (is.null(n)) cs_beta <- cs_beta / 100
+  xty <- trait$XtY
+  miss <- trait$variable_miss
+  if (length(miss)) {
+    xty <- xty[-miss]
+    cs_beta <- cs_beta[-miss]
+  }
+  quadratic <- if (identical(ref$ref_label, "No_ref")) {
+    sum(cs_beta^2)
+  } else {
+    sum(compute_XtX_product(ref$XtX, cs_beta, ref$ref_label) * cs_beta)
+  }
+  trait$YtY / scale - 2 * sum(cs_beta * (xty / scale)) + quadratic
+}
+
 #' Function to remove the spurious signals
 #' @importFrom utils head tail
 #' @keywords cb_post_inference
@@ -258,32 +281,6 @@ check_null_post <- function(cb_obj,
   }
   extract_first <- function(lst) {
     head(lst, n = 1)
-  }
-
-  get_profile <- function(cs_beta, X = NULL, Y = NULL, N = NULL,
-                          XtX = NULL, YtY = NULL, XtY = NULL, miss_idx,
-                          ref_label = "LD") {
-    if (!is.null(X)) {
-      mean((Y - X %*% as.matrix(cs_beta))^2) * N / (N - 1)
-    } else if (!is.null(XtY)) {
-      scaling_factor <- if (!is.null(N)) (N - 1) else 1
-      beta_scaling <- if (!is.null(N)) 1 else 100
-      cs_beta <- cs_beta / beta_scaling
-      yty <- YtY / scaling_factor
-      xtx <- XtX
-      if (length(miss_idx) != 0) {
-        xty <- XtY[-miss_idx] / scaling_factor
-        cs_beta <- cs_beta[-miss_idx]
-      } else {
-        xty <- XtY / scaling_factor
-      }
-      if (identical(ref_label, "No_ref")) {
-        (yty - 2 * sum(cs_beta * xty) + sum(cs_beta^2))
-      } else {
-        XtX_beta <- compute_XtX_product(xtx, cs_beta, ref_label)
-        (yty - 2 * sum(cs_beta * xty) + sum(XtX_beta * cs_beta))
-      }
-    }
   }
 
   get_cs_obj <- function(cs_beta, res, tau, func_simplex, lambda, LD_free,
@@ -360,19 +357,14 @@ check_null_post <- function(cb_obj,
   max_change <- matrix(0, nrow = length(coloc_sets_temp), ncol = cb_obj$cb_model_para$L)
   for (i in 1:length(coloc_sets_temp)) {
     cs_variants <- as.numeric(unlist(coloc_sets_temp[[i]]))
+    if (!length(cs_variants)) next
     for (j in coloc_outcomes) {
       cs_beta <- cb_obj$cb_model[[j]]$beta
       cs_beta[cs_variants] <- 0
       X_dict <- cb_data$dict[j]
       ref_label_j <- cb_data$data[[X_dict]]$ref_label
       if (check_null_method == "profile") {
-        cs_profile <- get_profile(cs_beta,
-          X = cb_data$data[[X_dict]]$X, Y = cb_data$data[[j]]$Y,
-          XtX = cb_data$data[[X_dict]]$XtX, XtY = cb_data$data[[j]]$XtY,
-          YtY = cb_data$data[[j]]$YtY, N = cb_data$data[[j]]$N,
-          miss_idx = cb_data$data[[j]]$variable_miss,
-          ref_label = ref_label_j
-        )
+        cs_profile <- get_cs_profile(cs_beta, cb_data$data[[X_dict]], cb_data$data[[j]])
         last_profile <- extract_last(cb_obj$cb_model[[j]]$profile_loglike_each)
         change <- abs(cs_profile - last_profile)
         # - add hoc
@@ -479,7 +471,7 @@ get_purity <- function(pos, X = NULL, Xcorr = NULL, N = NULL, n = 100, ref_label
     }
     return(c(
       min(value),
-      sum(value) / length(value),
+      max(value),
       get_median(value)
     ))
   }
@@ -532,11 +524,32 @@ get_between_purity <- function(pos1, pos2, X = NULL, Xcorr = NULL, miss_idx = NU
   return(c(min(value), max(value), get_median(value)))
 }
 
+#' @importFrom stats var
+#' @noRd
+get_outcome_profile_change <- function(outcome_idx, set, cb_obj, label) {
+  model <- cb_obj$cb_model[[outcome_idx]]
+  trait <- cb_obj$cb_data$data[[outcome_idx]]
+  ref <- cb_obj$cb_data$data[[cb_obj$cb_data$dict[outcome_idx]]]
+  cs_beta <- numeric(cb_obj$cb_model_para$P)
+  cs_beta[set] <- model$beta[set]
+  profile <- get_cs_profile(cs_beta, ref, trait)
+  scale <- if (is.null(trait$N)) 1 else trait$N - 1
+  yty <- if (!is.null(ref$X)) var(trait$Y) else trait$YtY / scale
+  if (yty - profile <= 0) {
+    warning("Possible summary statistics and LD mismatch for outcome ", outcome_idx,
+            " when evaluating the ", label, " profile. See https://statfungen.github.io/colocboost/articles/.")
+  }
+  max(0, max(model$profile_loglike_each) - profile)
+}
+
+get_npuc <- function(npc_outcome) {
+  lead <- which.max(npc_outcome)
+  npc_outcome[lead] * prod(1 - npc_outcome[-lead])
+}
+
 #' Function to get the evidence of colocalization
 #' @keywords cb_post_inference
 #' @noRd
-#' @importFrom stats var
-#' @importFrom utils tail
 get_cos_evidence <- function(cb_obj, coloc_out, data_info) {
   get_cos_config <- function(w, config_idx, weight_fudge_factor = 1.5, use_entropy = FALSE, 
                              residual_correlation = NULL, coverage = 0.95) {
@@ -549,136 +562,65 @@ get_cos_evidence <- function(cb_obj, coloc_out, data_info) {
     unlist(get_in_cos(int_w, coverage = coverage))
   }
 
-  get_cos_profile <- function(cs_beta, outcome_idx, X = NULL, Y = NULL, N = NULL,
-                              XtX = NULL, YtY = NULL, XtY = NULL, miss_idx = NULL,
-                              ref_label = "LD") {
-    if (!is.null(X)) {
-      cos_profile <- mean((Y - X %*% as.matrix(cs_beta))^2) * N / (N - 1)
-      yty <- var(Y)
-    } else if (!is.null(XtY)) {
-      scaling_factor <- if (!is.null(N)) (N - 1) else 1
-      beta_scaling <- if (!is.null(N)) 1 else 100
-      cs_beta <- cs_beta / beta_scaling
-      yty <- YtY / scaling_factor
-      xtx <- XtX
-      if (length(miss_idx) != 0) {
-        xty <- XtY[-miss_idx] / scaling_factor
-        cs_beta <- cs_beta[-miss_idx]
-      } else {
-        xty <- XtY / scaling_factor
-      }
-      if (identical(ref_label, "No_ref")) {
-        cos_profile <- (yty - 2 * sum(cs_beta * xty) + sum(cs_beta^2))
-      } else {
-        XtX_beta <- compute_XtX_product(xtx, cs_beta, ref_label)
-        cos_profile <- (yty - 2 * sum(cs_beta * xty) + sum(XtX_beta * cs_beta))
-      }
-    }
-    delta <- yty - cos_profile
-    if (delta <= 0) {
-      warning(paste(
-        "Warning message: potential sumstat & LD mismatch may happens for outcome", outcome_idx,
-        ". Using logLR  = CoS(profile) - max(profile). Please check our website https://statfungen.github.io/colocboost/articles/."
-      ))
-    }
-    cos_profile
-  }
-
-  get_outcome_profile_change <- function(outcome_idx, cos, cb_obj, check_null_max) {
-    extract_last <- function(lst) {
-      tail(lst, n = 1)
-    }
-    cb_data <- cb_obj$cb_data
-    cs_beta <- rep(0, cb_obj$cb_model_para$P)
-    cs_beta[cos] <- cb_obj$cb_model[[outcome_idx]]$beta[cos]
-    X_dict <- cb_data$dict[outcome_idx]
-    cos_profile <- get_cos_profile(cs_beta, outcome_idx,
-      X = cb_data$data[[X_dict]]$X, Y = cb_data$data[[outcome_idx]]$Y,
-      XtX = cb_data$data[[X_dict]]$XtX, XtY = cb_data$data[[outcome_idx]]$XtY,
-      YtY = cb_data$data[[outcome_idx]]$YtY, N = cb_data$data[[outcome_idx]]$N,
-      miss_idx = cb_data$data[[outcome_idx]]$variable_miss,
-      ref_label = cb_data$data[[X_dict]]$ref_label
-    )
-    max_profile <- max(cb_obj$cb_model[[outcome_idx]]$profile_loglike_each)
-    ifelse(max_profile < cos_profile, 0, max_profile - cos_profile)
-  }
-
-  # - Calculate best configuration likelihood explained by minimal configuration
-  get_normalization_evidence <- function(profile_change, null_max, outcomes, outcome_names) {
-    # Define the exponential likelihood ratio normalization (ELRN)
-    logLR_normalization <- function(ratio) {
-      1 - exp(-2 * ratio)
-    }
-
-    ratio <- profile_change / null_max
-    prob <- logLR_normalization(ratio)
-    df <- data.frame(outcomes_index = outcomes, relative_logLR = ratio, npc_outcome = prob)
-    rownames(df) <- outcome_names[outcomes]
-    sorted_df <- df[order(-df$relative_logLR), ]
-    return(sorted_df)
-  }
-
-  get_npuc <- function(npc_outcome) {
-    max_idx <- which.max(npc_outcome)
-    npc_max <- npc_outcome[max_idx]
-    if (npc_max == 0) {
-      return(0)
-    } else {
-      return(npc_outcome[max_idx] * prod(1 - npc_outcome[-max_idx]))
-    }
-  }
-
   avWeight <- coloc_out$avWeight
   check_null_max <- sapply(cb_obj$cb_model, function(cb) cb$check_null_max)
   outcome_names <- data_info$outcome_info$outcome_names
   n_cos <- length(avWeight)
-  npc <- c()
-  normalization_evidence <- list()
-  for (i in 1:n_cos) {
+  npc <- numeric(n_cos)
+  normalization_evidence <- vector("list", n_cos)
+  ucos_cache <- list()
+  para <- cb_obj$cb_model_para
+  pos <- match(data_info$variables, para$variables)
+  for (i in seq_len(n_cos)) {
     w <- avWeight[[i]]
     outcomes <- coloc_out$coloc_outcomes[[i]]
-    para <- cb_obj$cb_model_para
     refs <- cb_obj$cb_data$dict[outcomes]
+    # Score each possible single-trait set before the reference data are discarded.
+    w_out <- w[pos, , drop = FALSE]
+    colnames(w_out) <- sub("^Y", "outcome", colnames(w_out))
+    own <- lapply(outcomes, function(l) {
+      get_cos_config(w_out, l, para$weight_fudge_factor, para$use_entropy,
+                     para$residual_correlation, para$coverage)
+    })
+    own_idx <- lapply(own, function(s) pos[s])
+    alone <- get_ucos_evidence(cb_obj, list(
+      ucos = own_idx, outcome = outcomes, outcome_name = outcome_names[outcomes]
+    ))
+    alone$ucos_set <- vapply(own, function(s) paste(sort(as.integer(s)), collapse = ","), "")
     if (any(sapply(refs, function(d) identical(cb_obj$cb_data$data[[d]]$ref_label, "No_ref")))) {
       prob <- get_share_prob(get_lbf_no_LD(cb_obj$cb_model, cb_obj$cb_data, outcomes))
-      # Cache independent evidence for a later conversion to uCoS, in output variant order.
-      pos <- match(data_info$variables, para$variables)
-      w_out <- w[pos, , drop = FALSE]
-      colnames(w_out) <- sub("^Y", "outcome", colnames(w_out))
-      own <- lapply(outcomes, function(l) {
-        get_cos_config(w_out, l, para$weight_fudge_factor, para$use_entropy,
-                       para$residual_correlation, para$coverage)
-      })
-      alone <- get_ucos_evidence(cb_obj, list(
-        ucos = lapply(own, function(s) pos[s]), outcome = outcomes,
-        outcome_name = outcome_names[outcomes]
-      ))
       # Sharing has prior odds 1:2 against no effect or an independent effect.
       df <- data.frame(outcomes_index = outcomes, relative_logLR = stats::qlogis(prob) + log(2),
                        npc_outcome = prob, ucos_relative_logLR = alone$relative_logLR,
                        ucos_npc_outcome = alone$npc_outcome,
-                       ucos_set = vapply(own, function(s) paste(sort(as.integer(s)), collapse = ","), ""))
-      rownames(df) <- outcome_names[outcomes]
-      normalization_evidence[[i]] <- df[order(-df$relative_logLR), ]
+                       ucos_set = alone$ucos_set)
     } else {
       cos <- get_cos_config(w, outcomes, para$weight_fudge_factor, para$use_entropy,
                             para$residual_correlation, para$coverage)
-      profile_change_outcome <- sapply(outcomes, function(outcome_idx) {
-        get_outcome_profile_change(outcome_idx, cos, cb_obj, check_null_max)
-      })
-      normalization_evidence[[i]] <- get_normalization_evidence(
-        profile_change = profile_change_outcome,
-        null_max = check_null_max[outcomes],
-        outcomes, outcome_names
-      )
+      change <- vapply(outcomes, get_outcome_profile_change, numeric(1), cos, cb_obj, "CoS")
+      ratio <- change / check_null_max[outcomes]
+      df <- data.frame(outcomes_index = outcomes, relative_logLR = ratio, npc_outcome = 1 - exp(-2 * ratio))
+      purity <- vapply(seq_along(outcomes), function(k) {
+        ref <- cb_obj$cb_data$data[[refs[k]]]
+        trait <- cb_obj$cb_data$data[[outcomes[k]]]
+        idx <- own_idx[[k]]
+        if (!is.null(ref$XtX) && length(trait$variable_miss)) {
+          idx <- match(idx, setdiff(seq_len(para$P), trait$variable_miss))
+        }
+        get_purity(idx, X = ref$X, Xcorr = ref$XtX, N = trait$N,
+                   n = para$n_purity, ref_label = ref$ref_label)
+      }, numeric(3))
+      alone[c("min_abs_cor", "max_abs_cor", "median_abs_cor")] <- as.data.frame(t(purity))
+      ucos_cache[[i]] <- alone
     }
 
     # - calculate normalization probability of colocalization (NPC)
-    npuc <- get_npuc(normalization_evidence[[i]]$npc_outcome)
-    npc[i] <- 1 - npuc
+    rownames(df) <- outcome_names[outcomes]
+    normalization_evidence[[i]] <- df[order(-df$relative_logLR), ]
+    npc[i] <- 1 - get_npuc(normalization_evidence[[i]]$npc_outcome)
   }
   names(normalization_evidence) <- names(npc) <- names(coloc_out$cos)
-  return(list(normalization_evidence = normalization_evidence, npc = npc))
+  return(list(normalization_evidence = normalization_evidence, npc = npc, ucos_cache = ucos_cache))
 }
 
 
@@ -686,92 +628,15 @@ get_cos_evidence <- function(cb_obj, coloc_out, data_info) {
 #' Function to get the evidence of trait-specific ucos
 #' @keywords cb_post_inference
 #' @noRd
-#' @importFrom stats var
-#' @importFrom utils tail
 get_ucos_evidence <- function(cb_obj, ucoloc_info) {
-    
-  get_ucos_profile <- function(cs_beta, outcome_idx, X = NULL, Y = NULL, N = NULL,
-                              XtX = NULL, YtY = NULL, XtY = NULL, miss_idx = NULL,
-                              ref_label = "LD") {
-    if (!is.null(X)) {
-      cos_profile <- mean((Y - X %*% as.matrix(cs_beta))^2) * N / (N - 1)
-      yty <- var(Y)
-    } else if (!is.null(XtY)) {
-      scaling_factor <- if (!is.null(N)) (N - 1) else 1
-      beta_scaling <- if (!is.null(N)) 1 else 100
-      cs_beta <- cs_beta / beta_scaling
-      yty <- YtY / scaling_factor
-      xtx <- XtX
-      if (length(miss_idx) != 0) {
-        xty <- XtY[-miss_idx] / scaling_factor
-        cs_beta <- cs_beta[-miss_idx]
-      } else {
-        xty <- XtY / scaling_factor
-      }
-      if (identical(ref_label, "No_ref")) {
-        cos_profile <- (yty - 2 * sum(cs_beta * xty) + sum(cs_beta^2)) 
-      } else {
-        XtX_beta <- compute_XtX_product(xtx, cs_beta, ref_label)
-        cos_profile <- (yty - 2 * sum(cs_beta * xty) + sum(XtX_beta * cs_beta))
-      }
-    }
-    delta <- yty - cos_profile
-    if (delta <= 0) {
-      warning(paste(
-        "Warning message: potential sumstat & LD mismatch may happens for outcome", outcome_idx,
-        ". Using logLR  = uCoS(profile) - max(profile). Please check our website https://statfungen.github.io/colocboost/articles/."
-      ))
-    }
-    cos_profile
-  }
-
-  get_outcome_profile_change <- function(outcome_idx, ucos, cb_obj) {
-    extract_last <- function(lst) {
-      tail(lst, n = 1)
-    }
-    cb_data <- cb_obj$cb_data
-    cs_beta <- rep(0, cb_obj$cb_model_para$P)
-    cs_beta[ucos] <- cb_obj$cb_model[[outcome_idx]]$beta[ucos]
-    X_dict <- cb_data$dict[outcome_idx]
-    cos_profile <- get_ucos_profile(cs_beta, outcome_idx,
-      X = cb_data$data[[X_dict]]$X, Y = cb_data$data[[outcome_idx]]$Y,
-      XtX = cb_data$data[[X_dict]]$XtX, XtY = cb_data$data[[outcome_idx]]$XtY,
-      YtY = cb_data$data[[outcome_idx]]$YtY, N = cb_data$data[[outcome_idx]]$N,
-      miss_idx = cb_data$data[[outcome_idx]]$variable_miss,
-      ref_label = cb_data$data[[X_dict]]$ref_label
-    )
-    max_profile <- max(cb_obj$cb_model[[outcome_idx]]$profile_loglike_each)
-    ifelse(max_profile < cos_profile, 0, max_profile - cos_profile)
-  }
-
-  # - Calculate best configuration likelihood explained by minimal configuration
-  get_normalization_evidence <- function(profile_change, null_max, outcomes, outcome_names) {
-    # Define the exponential likelihood ratio normalization (ELRN)
-    logLR_normalization <- function(ratio) {
-      1 - exp(-2 * ratio)
-    }
-
-    ratio <- profile_change / null_max
-    prob <- logLR_normalization(ratio)
-    df <- data.frame(outcome = outcome_names, outcomes_index = outcomes, relative_logLR = ratio, npc_outcome = prob)
-    return(df)
-  }
-
   check_null_max_ucos <- sapply(cb_obj$cb_model, function(cb) cb$check_null_max_ucos)
-  n_ucos <- length(ucoloc_info$ucos)
-  normalization_evidence <- list()
-  for (i in 1:n_ucos) {
-    outcome_idx <- ucoloc_info$outcome[[i]]
-    outcome_name <- ucoloc_info$outcome_name[[i]]
-    # most likely cos
-    ucos <- ucoloc_info$ucos[[i]]
-    profile_change_outcome <- get_outcome_profile_change(outcome_idx, ucos, cb_obj)
-    normalization_evidence[[i]] <- get_normalization_evidence(
-      profile_change = profile_change_outcome,
-      null_max = check_null_max_ucos[outcome_idx],
-      outcome_idx, outcome_name
-    )
-  }
+  normalization_evidence <- lapply(seq_along(ucoloc_info$ucos), function(i) {
+    idx <- ucoloc_info$outcome[[i]]
+    change <- get_outcome_profile_change(idx, ucoloc_info$ucos[[i]], cb_obj, "uCoS")
+    ratio <- change / check_null_max_ucos[idx]
+    data.frame(outcome = ucoloc_info$outcome_name[[i]], outcomes_index = idx,
+               relative_logLR = ratio, npc_outcome = 1 - exp(-2 * ratio))
+  })
   normalization_evidence <- do.call(rbind, normalization_evidence)
   rownames(normalization_evidence) <- names(ucoloc_info$ucos)
   return(normalization_evidence)

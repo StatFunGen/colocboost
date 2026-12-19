@@ -242,6 +242,21 @@ test_that("colocboost can remove all CoS with residual correlation", {
   expect_null(fit$vcp)
 })
 
+test_that("filtering keeps trait names aligned with indices, not evidence ranks", {
+  ss <- list(A = filter_sumstat(7), B = filter_sumstat(9), C = filter_sumstat(9))
+  ld <- diag(100)
+  dimnames(ld) <- list(ss$A$variant, ss$A$variant)
+  fit <- colocboost(sumstat = ss, LD = ld, outcome_names = names(ss), M = 1)
+  expect_warning(no_ld <- colocboost(sumstat = ss, outcome_names = names(ss)), "Without LD")
+  for (x in list(fit, no_ld)) {
+    filtered <- get_robust_colocalization(x)$cos_details
+    outcomes <- filtered$cos_outcomes
+    expect_equal(outcomes$outcome_index[[1]], 1:3)
+    expect_identical(outcomes$outcome_name[[1]], names(ss))
+    expect_identical(filtered$cos_outcomes_npc, x$cos_details$cos_outcomes_npc)
+  }
+})
+
 test_that("a CoS converted to uCoS keeps the surviving trait's evidence", {
   ss <- list(A = filter_sumstat(5), B = filter_sumstat(5),
              C = filter_sumstat(9, 80), D = filter_sumstat(5, 80))
@@ -263,6 +278,137 @@ test_that("a CoS converted to uCoS keeps the surviving trait's evidence", {
   expect_lt(ucos$npc_outcome, evidence["C", "npc_outcome"])
   robust <- get_robust_ucos(filtered, npc_outcome_cutoff = 0.5)
   expect_equal(robust$ucos_details$ucos_outcomes_npc$outcome, "C")
+})
+
+test_that("tied CoS hits stay with their event when another CoS becomes a uCoS", {
+  a <- filter_sumstat(c(9, 9), 10:11)
+  ss <- list(A = a, B = a, C = filter_sumstat(9, 50), D = filter_sumstat(5, 50))
+  ld <- diag(100)
+  dimnames(ld) <- list(a$variant, a$variant)
+  ld[10, 11] <- ld[11, 10] <- 1
+  fit <- colocboost(sumstat = ss, LD = ld, outcome_names = names(ss), M = 1,
+                    output_level = 2, pvalue_cutoff = NULL)
+  filtered <- get_robust_colocalization(fit, pvalue_cutoff = 1e-8)
+  expect_equal(filtered$cos_details$cos_top_variables$top_index, 10:11)
+  expect_equal(filtered$ucos_details$ucos_top_variables$top_index, 50L)
+  overlay <- get_input_plot(filtered, plot_ucos = TRUE, show_cos_to_uncoloc = TRUE)$uncoloc
+  expect_equal(overlay$cos_uncoloc_texts, c("Uncolocalized effect (CoS)", "Uncolocalized effect (uCoS)"))
+})
+
+test_that("CoS purity uses the original draws before sampling the uCoS cache", {
+  ld <- matrix(c(1,.9,.8, .9,1,.7, .8,.7,1), 3)
+  ref <- list(XtX = ld, XtY = rep(15, 3), YtY = 99, N = 100, ref_label = "LD")
+  model <- list(beta = rep(.04, 3), profile_loglike_each = 1, check_null_max = .01, check_null_max_ucos = .01)
+  para <- list(variables = paste0("v", 1:3), outcome_names = c("A", "B"), P = 3,
+               coverage = .95, min_abs_corr = .5, n_purity = 2, weight_fudge_factor = 1.5, use_entropy = FALSE)
+  obj <- list(cb_data = list(dict = 1:2, data = list(ref, ref)), cb_model = list(model, model), cb_model_para = para)
+  info <- list(variables = para$variables, outcome_info = list(outcome_names = para$outcome_names))
+  w <- c(.4, .35, .25)
+  event <- list(cos = list(cos1 = 1:3), coloc_outcomes = list(1:2), avWeight = list(cbind(outcome1 = w, outcome2 = w)))
+  set.seed(2)
+  draws <- replicate(4, get_purity(1:3, Xcorr = ld, n = 2)[1])
+  set.seed(2)
+  result <- get_cos_details(obj, event, info)$cos_results
+  expect_equal(result$cos_purity$min_abs_cor[1, 1], max(draws[1:2]))
+  expect_equal(result$ucos_cache$cos1$min_abs_cor, draws[3:4])
+
+  # A rejected CoS needs only the two CoS purity draws, not the uCoS cache.
+  rejected <- obj
+  rejected$cb_model_para$min_abs_corr <- .95
+  set.seed(2)
+  invisible(replicate(2, get_purity(1:3, Xcorr = ld, n = 2)))
+  after_purity <- .GlobalEnv$.Random.seed
+  set.seed(2)
+  expect_identical(get_cos_details(rejected, event, info), list(cos_results = NULL, vcp = NULL))
+  expect_identical(.GlobalEnv$.Random.seed, after_purity)
+
+  # Only the second reference lacks v2, which is in the reported set.
+  obj$cb_data$data[[2]]$variable_miss <- 2L
+  obj$cb_data$data[[2]]$XtX <- ld[-2, -2]
+  info$outcome_info$is_focal <- c(FALSE, FALSE)
+  out <- get_cos_details(obj, event, info)
+  expect_equal(out$cos_results$cos_warnings$cos_missing_info$index[[1]], 2L)
+  fit <- structure(list(cos_details = out$cos_results, vcp = out$vcp, data_info = info), class = "colocboost")
+  expect_message(get_cos_summary(fit), "cos1:y1_y2.*participating outcome")
+})
+
+test_that("missing variants outside the CoS traits do not trigger a CoS warning", {
+  a <- filter_sumstat(9)
+  b <- rbind(filter_sumstat(9, 50), data.frame(variant = "rs101", z = 0, n = 1000))[-10, ]
+  ld <- diag(101)
+  dimnames(ld) <- rep(list(paste0("rs", 1:101)), 2)
+  fit <- colocboost(sumstat = list(a, a, b), LD = ld, M = 1)
+  expect_equal(fit$cos_details$cos_outcomes$outcome_index[[1]], 1:2)
+  expect_equal(unname(fit$vcp["rs10"]), 1)
+  expect_null(fit$cos_details$cos_warnings)
+})
+
+test_that("an LD-backed conversion scores the remaining trait on its own uCoS", {
+  ss <- list(B = filter_sumstat(c(5, 4), 10:11), A = filter_sumstat(c(9, 8.9), 10:11),
+             C = filter_sumstat(9, 50))
+  ld <- diag(100)
+  dimnames(ld) <- list(ss$A$variant, ss$A$variant)
+  ld[10, 11] <- ld[11, 10] <- 0.9
+  for (m in c(1, 500)) {
+    fit <- colocboost(sumstat = ss, LD = ld, outcome_names = names(ss), M = m,
+                      output_level = 3, pvalue_cutoff = NULL, npc_outcome_cutoff = 0, cos_npc_cutoff = 0)
+    expect_equal(fit$cos_details$cos$cos_index[[1]], 10L)
+    converted <- get_robust_colocalization(fit, pvalue_cutoff = 1e-8)
+    u <- converted$ucos_details
+    i <- which(u$ucos_outcomes_npc$outcome == "A")
+    expect_equal(u$ucos$ucos_index[[i]], 10:11)
+    expect_equal(get_ucos_summary(converted)$purity[i], 0.9)
+    for (p in u$ucos_purity) expect_equal(p[i, i], 0.9)
+
+    # Evaluate the fitted trait's profile on rs10 and rs11, not the original rs10 alone.
+    model <- fit$diagnostic_details$cb_model[[2]]
+    b <- model$beta[10:11]
+    z <- ss$A$z[10:11]
+    loss <- 1 - 2 * sum(b * z / sqrt(z^2 + 998)) + sum(b * (ld[10:11, 10:11] %*% b))
+    ratio <- (max(model$profile_loglike_each) - loss) / model$check_null_max_ucos
+    expect_equal(u$ucos_outcomes_npc$relative_logLR[i], ratio)
+    expect_equal(u$ucos_outcomes_npc$npc_outcome[i], 1 - exp(-2 * ratio))
+    kept <- get_robust_ucos(converted, npc_outcome_cutoff = 0.99)
+    expect_true("A" %in% kept$ucos_details$ucos_outcomes_npc$outcome)
+  }
+})
+
+test_that("within-set max_abs_cor is the largest off-diagonal absolute correlation", {
+  ss <- list(A = filter_sumstat(9, 10:12), B = filter_sumstat(c(5, 4, 3), 10:12))
+  ld <- diag(100)
+  dimnames(ld) <- list(ss$A$variant, ss$A$variant)
+  ld[10:12, 10:12] <- matrix(c(1,.9,.8, .9,1,.7, .8,.7,1), 3)
+  p <- get_cos_purity(10:12, Xcorr = ld)
+  expect_equal(c(p$min_abs_cor, p$max_abs_cor, p$median_abs_cor), c(.7, .9, .8))
+  fit <- colocboost(sumstat = ss, LD = ld, outcome_names = names(ss), M = 1,
+                    output_level = 2, pvalue_cutoff = NULL)
+  u <- get_robust_colocalization(fit, pvalue_cutoff = 1e-8)$ucos_details
+  expect_equal(u$ucos$ucos_index[[1]], 10:12)
+  expect_equal(u$ucos_purity$max_abs_cor[1, 1], .9)
+})
+
+test_that("LD uCoS conversion matches the original CoS and observed LD indices after filtering", {
+  # The first pair passes assembly but not p <= 1e-6; E passes only the first filter.
+  ss <- list(B = filter_sumstat(4.6, 50), D = filter_sumstat(4.6, 50),
+             A = filter_sumstat(c(9, 8.9), 10:11), E = filter_sumstat(c(5, 4), 10:11))
+  ss <- lapply(ss, function(x) rbind(x, data.frame(variant = "rs101", z = 0, n = 1000)))
+  ss$A <- ss$A[-3, ]
+  ld <- diag(101)
+  dimnames(ld) <- list(ss$B$variant, ss$B$variant)
+  ld[10, 11] <- ld[11, 10] <- 0.9
+  fit <- colocboost(sumstat = ss, LD = ld, outcome_names = names(ss), M = 1,
+                    output_level = 2, pvalue_cutoff = NULL)
+  expect_equal(fit$cos_summary$cos_id, c("cos1:y1_y2", "cos2:y3_y4"))
+  first <- get_robust_colocalization(fit, pvalue_cutoff = 1e-6)
+  expect_equal(first$cos_summary$cos_id, "cos2:y3_y4")
+  expect_identical(first$cos_details$cos_outcomes_npc, fit$cos_details$cos_outcomes_npc)
+  second <- get_robust_colocalization(first, pvalue_cutoff = 1e-8)
+  expect_equal(get_ucos_summary(second)$purity, 0.9)
+  expect_equal(second$ucos_details$ucos_outcomes_npc$outcome, "A")
+  expect_warning(other <- get_robust_colocalization(first, pvalue_cutoff = 1e-8, coverage = 0.5),
+                 "differs from the set")
+  expect_true(is.na(other$ucos_details$ucos_outcomes_npc$npc_outcome))
+  expect_equal(get_ucos_summary(other)$purity, 1)
 })
 
 test_that("repeated filtering uses the surviving CoS ID for cached uCoS evidence", {
@@ -293,6 +439,20 @@ test_that("get_cos_summary filters the right CoS after focal ordering", {
   expect_equal(get_cos_summary(fit)$colocalized_outcomes, c("C; D", "A; B"))
   expect_equal(get_cos_summary(fit, interest_outcome = "A")$colocalized_outcomes, "A; B")
   expect_equal(get_cos_summary(fit, interest_outcome = "C")$colocalized_outcomes, "C; D")
+  expect_equal(get_cos_summary(fit, interest_outcome = c("A", "C"))$colocalized_outcomes,
+               c("C; D", "A; B"))
+  expect_equal(get_cos_summary(fit, interest_outcome = c("A", "B"))$colocalized_outcomes, "A; B")
+  expect_warning(mixed <- get_cos_summary(fit, interest_outcome = c("A", "unknown")),
+                 "not in the analysis outcomes")
+  expect_equal(mixed$colocalized_outcomes, "A; B")
+  expect_warning(absent <- get_cos_summary(fit, interest_outcome = "unknown"),
+                 "not in the analysis outcomes")
+  expect_equal(nrow(absent), 0L)
+  for (label in c("AD", "AD (2026)")) {
+    nm <- c("LOAD", "B", label, "D")
+    expect_equal(get_cos_summary(fit, nm)$focal_outcome, c(label, "FALSE"))
+    expect_equal(get_cos_summary(fit, nm, interest_outcome = label)$cos_id, "cos2:y3_y4")
+  }
 })
 
 test_that("get_robust_colocalization handles validation and early return branches", {

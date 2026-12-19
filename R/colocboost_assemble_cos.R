@@ -40,7 +40,6 @@ colocboost_assemble_cos <- function(cb_obj,
       "requested_coverage" = coverage
     )
   } else if (length(pos.coloc) == 1) {
-    # try pos.coloc = pos.coloc[15]
     coloc_outcomes <- which(update[, pos.coloc] == 1)
     avWeight <- get_avWeigth(cb_model, coloc_outcomes, update, pos.coloc, name_weight = T)
 
@@ -85,8 +84,8 @@ colocboost_assemble_cos <- function(cb_obj,
       )
     } else {
       purity <- c()
-      pos <- as.numeric(unlist(coloc_cos))
       for (i in coloc_outcomes) {
+        pos <- coloc_cos[[1L]]
         X_dict <- cb_data$dict[i]
         if (!is.null(cb_data$data[[X_dict]]$XtX)) {
           pos <- match(pos, setdiff(1:cb_model_para$P, cb_data$data[[i]]$variable_miss))
@@ -101,7 +100,7 @@ colocboost_assemble_cos <- function(cb_obj,
       }
       purity_all <- Reduce(pmax, purity)
       purity_all <- as.data.frame(purity_all)
-      colnames(purity_all) <- c("min_abs_corr", "mean_abs_corr", "median_abs_corr")
+      colnames(purity_all) <- c("min_abs_corr", "max_abs_corr", "median_abs_corr")
       if (is.null(median_abs_corr)) {
         is_pure <- (purity_all[, 1] >= min_abs_corr)
       } else {
@@ -220,7 +219,6 @@ colocboost_assemble_cos <- function(cb_obj,
             )
             check_purity[[iiii]] <- tmp
           }
-          # check_purity <- unique(as.numeric(check_purity))
           check_purity <- Reduce("intersect", check_purity)
           if (length(check_purity) != 0) {
             w <- w[check_purity]
@@ -460,7 +458,7 @@ colocboost_assemble_cos <- function(cb_obj,
       }
       purity_all <- do.call(rbind, purity)
       purity_all <- as.data.frame(purity_all)
-      colnames(purity_all) <- c("min_abs_corr", "mean_abs_corr", "median_abs_corr")
+      colnames(purity_all) <- c("min_abs_corr", "max_abs_corr", "median_abs_corr")
       if (is.null(median_abs_corr)) {
         is_pure <- which(purity_all[, 1] >= min_abs_corr)
       } else {

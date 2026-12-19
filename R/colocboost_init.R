@@ -39,19 +39,7 @@ colocboost_init_data <- function(X, Y, dict_YX,
   #################  initialization #######################################
   cb_data <- list("data" = list())
   class(cb_data) <- "colocboost"
-  # if (!is.null(dict_YX) & !is.null(dict_sumstatLD)) {
-  #   dict <- c(dict_YX, max(dict_YX) + dict_sumstatLD)
-  #   n_ind_variable <- max(dict_YX)
-  # } else if (!is.null(dict_YX) & is.null(dict_sumstatLD)) {
-  #   dict <- dict_YX
-  # } else if (is.null(dict_YX) & !is.null(dict_sumstatLD)) {
-  #   dict <- dict_sumstatLD
-  #   n_ind_variable <- 0
-  # }
-  
-  # note here and remove later: dict is designed by X and LD, but we need additional dictionary for keep variables.
-  # keep variables for individual level data is based on X - there is no issue.
-  # keep variables for sumstat data is based on sumstat (not LD) - there is a issue to index the focal outcome based on dict later.
+  # Summary statistics have one variant list per trait, even when they share LD.
   if (!is.null(dict_YX) & !is.null(dict_sumstatLD)) {
     dict <- c(dict_YX, max(dict_YX) + dict_sumstatLD)
     n_ind_variable <- max(dict_YX)
@@ -69,12 +57,8 @@ colocboost_init_data <- function(X, Y, dict_YX,
     if (focal_outcome_idx > length(dict)) {
       stop("Target outcome index is over the total number of outcomes! please check!")
     }
-    # keep_variable_names <- keep_variables[[dict[focal_outcome_idx]]]
     keep_variable_names <- keep_variables[[dict_keep_variables[focal_outcome_idx]]]
     if (overlap_variables) {
-      # keep_tmp <- lapply(keep_variables[-dict[focal_outcome_idx]], function(tm) {
-      #   intersect(keep_variable_names, tm)
-      # })
       keep_tmp <- lapply(keep_variables[-dict_keep_variables[focal_outcome_idx]], function(tm) {
         intersect(keep_variable_names, tm)
       })
@@ -110,6 +94,8 @@ colocboost_init_data <- function(X, Y, dict_YX,
     ####################### need to consider more #########################
     # ------ only code up one sumstat
     variant_lists <- keep_variables[c((n_ind_variable+1):length(keep_variables))]
+    # Z already includes the sample-size adjustment; only rescale for original units.
+    if (standardize) Var_y <- NULL
     sumstat_formated <- process_sumstat(
       Z, N_sumstat, Var_y, SeBhat,
       ld_matrices  =  if (ref_label == "X_ref") X_ref else LD,
@@ -145,12 +131,10 @@ colocboost_init_model <- function(cb_data,
   class(cb_model) <- "colocboost"
 
   P <- if (!is.null(cb_data$data[[1]]$X)) ncol(cb_data$data[[1]]$X) else length(cb_data$data[[1]]$XtY)
-  L <- length(cb_data$data)
-  for (i in 1:length(cb_data$data)) {
+  for (i in seq_along(cb_data$data)) {
     tmp <- list(
       "res" = NULL,
       "beta" = rep(0, P),
-      # "weights_path" = c(),
       "weights_path" = list(),
       "profile_loglike_each" = NULL,
       "obj_path" = 999999,
@@ -274,8 +258,6 @@ colocboost_init_para <- function(cb_data, cb_model, tau = 0.01,
         "Using default outcome_names as Y1,...,YL."
       ))
       outcome_names <- paste0("Y", 1:L)
-    } else {
-      outcome_names <- outcome_names
     }
   } else {
     outcome_names <- paste0("Y", 1:L)
@@ -388,7 +370,6 @@ get_correlation <- function(X = NULL, res = NULL, XtY = NULL, N = NULL,
     beta_scaling <- if (!is.null(N)) 1 else 100
     beta_k <- beta_k / beta_scaling
     YtY <- YtY / scaling_factor
-    XtX <- XtX
     if (length(miss_idx) != 0) {
       XtY <- XtY[-miss_idx] / scaling_factor
       Xtr <- res[-miss_idx] / scaling_factor
@@ -455,17 +436,6 @@ get_lfdr <- function(z, miss_idx = NULL) {
     z <- z[-miss_idx]
     try_run <- 1
     while (try_run == 1 && lambda_max >= 0.05) {
-      # result <- try(
-      #   {
-      #     lfdr_nomissing <- qvalue(pchisq(drop(z^2), 1, lower.tail = FALSE), lambda = seq(0.05, lambda_max, 0.05))$lfdr
-      #   },
-      #   silent = TRUE
-      # )
-      # if (inherits(result, "try-error")) {
-      #   lambda_max <- lambda_max - 0.05 # Decrement lambda_max if error occurs
-      # } else {
-      #   try_run <- 0
-      # }
       result <- tryCatch(
         {
           lfdr_nomissing <- qvalue(pchisq(drop(z^2), 1, lower.tail = FALSE), 
@@ -567,6 +537,10 @@ process_sumstat <- function(Z, N, Var_y, SeBhat,
   
   # Step 1: Identify unique combinations of (variant list, LD matrix)
   unified_dict <- integer(length(variant_lists))
+  # Original-scale LD depends on the trait's Z, SE, N and phenotype variance.
+  scaled_ld <- ref_label == "LD" & vapply(seq_along(Z), function(i) {
+    !is.null(N[[i]]) && !is.null(SeBhat[[i]]) && !is.null(Var_y[[i]])
+  }, logical(1))
 
   # First item is always assigned its own position
   unified_dict[1] <- 1
@@ -577,7 +551,8 @@ process_sumstat <- function(Z, N, Var_y, SeBhat,
       # Check if current combination is duplicate of any previous one
       is_duplicate <- FALSE
       for (j in 1:(i - 1)) {
-        if (identical(variant_lists[[i]], variant_lists[[j]]) && dict[i] == dict[j]) {
+        if (!scaled_ld[i] && !scaled_ld[j] &&
+            identical(variant_lists[[i]], variant_lists[[j]]) && dict[i] == dict[j]) {
           unified_dict[i] <- unified_dict[j]
           is_duplicate <- TRUE
           break
@@ -611,57 +586,28 @@ process_sumstat <- function(Z, N, Var_y, SeBhat,
     ld_index <- dict[i]
     current_ref <- ld_matrices[[ld_index]]
 
-    # Find common variants between current list and target variants
-    common_variants <- intersect(current_variants, target_variants)
-    # Find variants in target but not in current list
-    missing_variants <- setdiff(target_variants, current_variants)
-    tmp$variable_miss <- which(target_variants %in% missing_variants)
-
-    # - creat extend Z by setting 0 to missing variants
-    Z_extend <- rep(0, length(target_variants))
-    pos_z <- match(common_variants, current_variants)
-    pos_target <- match(common_variants, target_variants)
+    # Use one target-order mapping for Z, standard errors and reference variants.
+    source_idx <- match(target_variants, current_variants)
+    tmp$variable_miss <- which(is.na(source_idx))
+    pos_target <- which(!is.na(source_idx))
+    pos_z <- source_idx[pos_target]
+    common_variants <- target_variants[pos_target]
+    Z_extend <- numeric(length(target_variants))
     Z_extend[pos_target] <- current_z[pos_z]
 
-    # Calculate submatrix for each unique entry (not duplicates)
+    # Reuse the first reference slice for traits with the same dictionary entry.
     ref_submatrix <- NULL
-    
-    if (ref_label == "No_ref"){
-      
+    if (ref_label == "No_ref") {
       ref_submatrix <- current_ref
-      
-    } else if (ref_label == "X_ref") {
-      
-      # match by column names only (rows = samples)
-      if (length(common_variants) > 0) {
-        if (i == unified_dict[i]) {
-          col_idx <- match(common_variants, colnames(current_ref))
-          col_idx <- col_idx[!is.na(col_idx)]
-          if (length(col_idx) > 0) {
-            ref_submatrix <- current_ref[, col_idx, drop = FALSE]
-            colnames(ref_submatrix) <- common_variants
-          }
-        }
+    } else if (i == unified_dict[i] && length(common_variants)) {
+      ref_idx <- match(common_variants, colnames(current_ref))
+      if (ref_label == "X_ref") {
+        ref_submatrix <- current_ref[, ref_idx, drop = FALSE]
+      } else if (identical(common_variants, colnames(current_ref))) {
+        ref_submatrix <- current_ref
+      } else {
+        ref_submatrix <- current_ref[ref_idx, ref_idx, drop = FALSE]
       }
-      
-    } else {
-      
-      # ref_label == "LD": match by both row and column names
-      if (length(common_variants) > 0) {
-        if (i == unified_dict[i]) {
-          if (identical(common_variants, rownames(current_ref))) {
-            # Order is identical, use matrix directly without reordering
-            ref_submatrix <- current_ref
-          } else {
-            # Reorder to match common_variants order
-            matched_indices <- match(common_variants, rownames(current_ref))
-            ref_submatrix <- current_ref[matched_indices, matched_indices, drop = FALSE]
-            rownames(ref_submatrix) <- common_variants
-            colnames(ref_submatrix) <- common_variants
-          }
-        }
-      }
-      
     }
 
     # Organize data
@@ -674,15 +620,14 @@ process_sumstat <- function(Z, N, Var_y, SeBhat,
         
         # var_y, se_bhat (and bhat) are provided, so the effects are on the
         # *original scale*.
-        adj <- 1 / (Z_extend^2 + current_n - 2)
+        se <- SeBhat[[i]][pos_z]
+        adj <- 1 / (Z_extend[pos_target]^2 + current_n - 2)
         tmp$YtY <- (current_n - 1) * Var_y[[i]]
-        tmp$XtY <- Z_extend * sqrt(adj) * Var_y[[i]] / SeBhat[[i]]
-        if (ref_label == "X_ref") {
-          # Store X_ref slice directly; XtX computed on-the-fly downstream
-          tmp$XtX <- ref_submatrix
-        } else {
-          # LD or No_ref: scale to original scale
-          XtXdiag <- Var_y[[i]] * adj / (SeBhat[[i]]^2)
+        tmp$XtY <- numeric(length(target_variants))
+        tmp$XtY[pos_target] <- Z_extend[pos_target] * sqrt(adj) * Var_y[[i]] / se
+        tmp$XtX <- ref_submatrix
+        if (scaled_ld[i]) {
+          XtXdiag <- Var_y[[i]] * adj / se^2
           xtx <- t(ref_submatrix * sqrt(XtXdiag)) * sqrt(XtXdiag)
           tmp$XtX <- (xtx + t(xtx)) / 2
         }
