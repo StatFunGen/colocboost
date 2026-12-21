@@ -126,6 +126,7 @@ colocboost_assemble <- function(cb_obj,
         cb_obj_single$cb_data <- list("data" = cb_obj$cb_data$data[i], "dict" = 1)
         # change R number
         cb_obj_single$cb_model_para$L <- 1
+        cb_obj_single$cb_model_para$L_input <- L   # all input outcomes, for the regional screen without LD (check_null_post)
         # for single outcome, if missing we need to extract from other
         if (!is.null(cb_obj_single$cb_data$data[[1]][["Y"]])) {
           if (is.null(cb_obj_single$cb_data$data[[1]]$X)) {

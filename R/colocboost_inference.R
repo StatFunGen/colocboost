@@ -425,6 +425,26 @@ check_null_post <- function(cb_obj,
   }
   is_non_null <- which(rowSums(check_cs_change * max_change) != 0)
 
+  # Without LD: regional Bonferroni screen. A candidate set is kept only if at least one of its outcomes l satisfies
+  # 2 * P_l * Phi(-max_{j in set} |z_jl|) <= 0.05 / L, with the original marginal z, P_l the observed variants of l and L all input
+  # outcomes (also in a one-outcome object). Under a complete regional null this bounds the probability of any report by 0.05 for any LD
+  # and any correlation across outcomes (the set maximum never exceeds the regional maximum; union bound). Not applied if any outcome of the
+  # set has an LD reference.
+  if (length(is_non_null) > 0 &&
+      all(vapply(coloc_outcomes, function(j) identical(cb_data$data[[cb_data$dict[j]]]$ref_label, "No_ref"), logical(1)))) {
+    L_all <- if (is.null(cb_obj$cb_model_para$L_input)) cb_obj$cb_model_para$L else cb_obj$cb_model_para$L_input
+    regional_pass <- vapply(is_non_null, function(i) {
+      cs_variants <- as.numeric(unlist(coloc_sets_temp[[i]]))
+      any(vapply(coloc_outcomes, function(j) {
+        z <- cb_obj$cb_model[[j]]$z_univariate
+        miss <- cb_data$data[[j]]$variable_miss
+        s <- setdiff(cs_variants, miss)
+        length(s) > 0 && 2 * (length(z) - length(miss)) * stats::pnorm(-max(abs(z[s]))) <= 0.05 / L_all
+      }, logical(1)))
+    }, logical(1))
+    is_non_null <- is_non_null[regional_pass]
+  }
+
   ll <- list(
     "cs_change" = cs_change,
     "is_non_null" = is_non_null

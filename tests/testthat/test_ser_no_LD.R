@@ -187,6 +187,32 @@ test_that("weak Z scores give a zero SER variance and equal variant weights", {
   expect_equal(boost_KL_delta(z, NULL, func_simplex = "only_z2z", ref_label = "No_ref"), rep(1/3, 3))
 })
 
+test_that("no-LD uCoS use the original outcome count and each outcome's observed variants", {
+  # |Z| = 3.6 passes for 100 tests but not 200; 3.8 passes for 200 but not 400.
+  single <- ser_fit(list(A = ser_trait(-3.6)), pvalue_cutoff = NULL)
+  expect_true(10L %in% single$ucos_details$ucos$ucos_index[[1]])
+  pair <- function(z) ser_fit(list(A = ser_trait(z), B = ser_trait(9, 150L, p = 200L)),
+                              pvalue_cutoff = NULL)
+  expect_equal(pair(-3.6)$ucos_details$ucos_outcomes_npc$outcome, "B")
+  expect_setequal(pair(-3.8)$ucos_details$ucos_outcomes_npc$outcome, c("A", "B"))
+})
+
+test_that("a no-LD CoS needs a qualifying peak from at least one member", {
+  pair <- function(z) ser_fit(list(A = ser_trait(z), B = ser_trait(3.7),
+                                   C = ser_trait(9, 80)), pvalue_cutoff = NULL)
+  expect_null(pair(3.7)$cos_summary)
+  expect_equal(pair(-4)$cos_summary$colocalized_outcomes, "A; B")
+})
+
+test_that("LD-backed CoS bypass the no-LD peak screen", {
+  ss <- list(A = ser_trait(3.6), B = ser_trait(3.6))
+  ld <- diag(100)
+  dimnames(ld) <- list(ss$A$variant, ss$A$variant)
+  fit <- colocboost(sumstat = ss, LD = list(ld, ld), M = 1, check_null_max = 0,
+                    pvalue_cutoff = NULL)
+  expect_equal(fit$cos_summary$top_variable, "rs10")
+})
+
 test_that("no-LD sharing at fixed Z survives a small objective at large N", {
   pair <- function(n) ser_fit(list(A = ser_trait(8, n = n), B = ser_trait(8, n = n)))
   small <- pair(1000)
@@ -254,6 +280,9 @@ test_that("filtering a no-LD CoS rechecks sharing without the discarded trait", 
 
 test_that("a reduced group must pass the joint criterion even when both sharing scores pass", {
   ss <- list(A = ser_trait(3.5), B = ser_trait(3.5), C = ser_trait(3.2))
+  expect_null(ser_fit(ss, pvalue_cutoff = NULL)$cos_summary)
+  # Pass the regional peak while keeping A and B below the joint cutoff.
+  ss <- list(A = ser_trait(3.8), B = ser_trait(3.3), C = ser_trait(3.2))
   fit <- ser_fit(ss, pvalue_cutoff = NULL)
   expect_equal(fit$cos_summary$colocalized_outcomes, "A; B; C")
   lbf <- sapply(ss[1:2], function(d) get_ser_lbf(d$z))
