@@ -257,13 +257,10 @@ colocboost <- function(X = NULL, Y = NULL, # individual data
   jk_equiv_corr <- validated_data$jk_equiv_corr
   jk_equiv_loglik <- validated_data$jk_equiv_loglik
   func_simplex <- validated_data$func_simplex
-  cos_npc_cutoff <- validated_data$cos_npc_cutoff
-  npc_outcome_cutoff <- validated_data$npc_outcome_cutoff
-  if (M == 1){
-      cos_npc_cutoff <- 0
-      npc_outcome_cutoff <- 0
-  }
-  
+  # One round defaults to no NPC filtering, including when no LD forced M = 1.
+  cos_npc_cutoff <- if (M == 1 && missing(cos_npc_cutoff)) 0 else validated_data$cos_npc_cutoff
+  npc_outcome_cutoff <- if (M == 1 && missing(npc_outcome_cutoff)) 0 else validated_data$npc_outcome_cutoff
+
   # - initial colocboost object
   keep_variables <- c(keep_variable_individual, keep_variable_sumstat)
   overlapped_variables <- Reduce("intersect", keep_variables)
@@ -512,7 +509,6 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
         df
       }
     })
-    keep_variable_individual <- lapply(X, colnames)
     if (!is.list(X) & !is.list(Y)) {
       warning("Error: Input X and Y must be the list containing genotype matrices and all phenotype vectors!")
       return(NULL)
@@ -552,38 +548,28 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       warning("Error: Input X must not contain missing values.")
       return(NULL)
     }
-    if (any(sapply(Y, anyNA))) {
-      pos <- which(sapply(Y, anyNA))
-      if (length(pos) == 1) {
-        Y_miss <- Y[[pos]]
-        samples_kept <- which(!is.na(Y_miss))
-        Y[[pos]] <- as.matrix(Y_miss[samples_kept])
-        # - check if only y for x
-        x_dict <- yx_dict[pos]
-        X_miss <- X[[x_dict]]
-        X_miss <- X_miss[samples_kept, ]
-        if (sum(yx_dict == x_dict) != 1) {
-          x_dict <- max(yx_dict) + 1
-          yx_dict[x_dict] <- x_dict
-        }
-        X[[x_dict]] <- X_miss
-      } else {
-        for (i in pos) {
-          Y_miss <- Y[[i]]
-          samples_kept <- which(!is.na(Y_miss))
-          Y[[i]] <- as.matrix(Y_miss[samples_kept])
-          # - check if only y for x
-          x_dict <- yx_dict[i]
-          X_miss <- X[[x_dict]]
-          X_miss <- X_miss[samples_kept, ]
-          if (sum(yx_dict == x_dict) != 1) {
-            x_dict <- max(yx_dict) + 1
-            yx_dict[x_dict] <- x_dict
-          }
-          X[[x_dict]] <- X_miss
-        }
+    for (i in seq_along(Y)) {
+      x_dict <- yx_dict[i]
+      x_id <- rownames(X[[x_dict]])
+      y_id <- rownames(Y[[i]])
+      by_id <- !is.null(x_id) && !is.null(y_id)
+      same_size <- nrow(Y[[i]]) == nrow(X[[x_dict]])
+      # process_individual_data already matches complete, unequal-sized inputs by ID.
+      if (!anyNA(Y[[i]]) && (!same_size || !by_id || identical(x_id, y_id))) next
+
+      # A phenotype can be a reordered subset of the genotype samples.
+      if (!by_id && !same_size) {
+        stop("Please provide the sample index of X and Y, since they do not have the same samples!")
       }
+      x_rows <- if (by_id) match(y_id, x_id) else seq_len(nrow(Y[[i]]))
+      keep <- which(!is.na(Y[[i]]) & !is.na(x_rows))
+      if (!length(keep)) stop("No samples in Y match any samples in the corresponding X matrix!")
+      Y[[i]] <- Y[[i]][keep, , drop = FALSE]
+      # Only this outcome should use the subset of a shared genotype matrix.
+      if (sum(yx_dict == x_dict) > 1L) yx_dict[i] <- length(X) + 1L
+      X[[yx_dict[i]]] <- X[[x_dict]][x_rows[keep], , drop = FALSE]
     }
+    keep_variable_individual <- lapply(X, colnames)
   } else {
     yx_dict <- keep_variable_individual <- NULL
   }
@@ -713,8 +699,6 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       jk_equiv_corr_updated <- 0
       jk_equiv_loglik_updated <- 0.1
       func_simplex_updated <- "only_z2z"
-      cos_npc_cutoff_updated <- 0
-      npc_outcome_cutoff_updated <- 0
       ref_label <- "No_ref"
       
     } else {

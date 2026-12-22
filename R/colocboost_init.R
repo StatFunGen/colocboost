@@ -729,7 +729,7 @@ process_individual_data <- function(X, Y, dict_YX, target_variants,
     
     # - if missing X
     variable.name <- colnames(matched_X)
-    if (length(variable.name) != length(target_variants)) {
+    if (!identical(variable.name, target_variants)) {
       x_extend <- matrix(0, nrow = nrow(matched_X), ncol = length(target_variants),
                          dimnames = list(rownames(matched_X), target_variants) )
       variable.tmp <- intersect(target_variants, variable.name)

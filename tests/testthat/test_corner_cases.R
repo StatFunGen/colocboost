@@ -108,6 +108,38 @@ test_that("colocboost handles missing values in Y", {
   expect_s3_class(result, "colocboost")
 })
 
+test_that("shared X keeps the observed samples of each outcome with missing Y", {
+  x <- matrix(1:12, 6, dimnames = list(letters[1:6], c("A", "B")))
+  y <- cbind(x, C = 1:6)
+  for (cols in list(1L, 1:2)) {
+    z <- y
+    for (i in cols) z[i, i] <- NA
+    d <- colocboost_validate_input_data(X = x, Y = z)
+    expect_identical(d$keep_variable_individual, lapply(d$X, colnames))
+    for (i in 1:3) {
+      keep <- !is.na(z[, i])
+      expect_identical(d$X[[d$yx_dict[i]]], x[keep, , drop = FALSE])
+      expect_identical(d$Y[[i]], z[keep, i, drop = FALSE])
+    }
+  }
+})
+
+test_that("shared X matches observed phenotypes by sample ID, not row position", {
+  x <- matrix(1:12, 6, dimnames = list(letters[1:6], c("A", "B")))
+  y <- list(c(f = 6, b = NA, d = 4, z = 10), x[, 2])
+  d <- colocboost_validate_input_data(X = x, Y = y)
+  expect_identical(d$X[[d$yx_dict[1]]], x[c("f", "d"), , drop = FALSE])
+  expect_identical(d$Y[[1]], as.matrix(c(f = 6, d = 4)))
+  expect_identical(d$X[[d$yx_dict[2]]], x)
+
+  ordered <- colocboost_validate_input_data(X = x, Y = rev(x[, 1]))
+  expect_identical(ordered$X[[1]], x[6:1, , drop = FALSE])
+  subset <- colocboost_validate_input_data(X = x, Y = list(x[2:5, 1], x[2:5, 2]))
+  expect_length(subset$X, 1)
+  expect_error(colocboost_validate_input_data(X = x, Y = list(unname(y[[1]]))), "sample index")
+  expect_error(colocboost_validate_input_data(X = x, Y = list(c(a = NA, z = 1))), "No samples")
+})
+
 # Test colocboost with different sample sizes
 test_that("colocboost handles different sample sizes", {
   
@@ -139,6 +171,21 @@ test_that("colocboost handles different sample sizes", {
   # Can handle on Apr 17, 2025 (News)
   # Run colocboost - should only warning
   expect_warning(colocboost(X = X, Y = Y))
+})
+
+test_that("equal-width individual X panels align by variant ID, not position", {
+  x <- matrix(1:16, nrow = 4, dimnames = list(NULL, paste0("rs", 1:4)))
+  y <- matrix(1:4)
+  data <- process_individual_data(
+    X = list(x[, c(3, 1, 2)], x[, c(3, 4, 1)]), Y = list(y, y),
+    dict_YX = 1:2, target_variants = colnames(x)[1:3],
+    intercept = FALSE, standardize = FALSE
+  )$result
+
+  expect_equal(data[[1]]$X, x[, 1:3])
+  expect_length(data[[1]]$variable_miss, 0)
+  expect_identical(data[[2]]$variable_miss, 2L)
+  expect_equal(data[[2]]$X, cbind(rs1 = x[, 1], rs2 = 0, rs3 = x[, 3]))
 })
 
 # Test colocboost with different variant sets

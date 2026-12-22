@@ -586,6 +586,50 @@ test_that("standardized beta and SE inputs recover the same Z and CoS with var_y
   expect_equal(result$cos_details$cos_npc, ref$cos_details$cos_npc)
 })
 
+test_that("focal proxy selection uses only variants observed in the focal LD panel", {
+  # Global SNP4 is missing in the other trait. SNP4 and SNP2 are local columns 3 and 1.
+  ld <- diag(3)
+  ld[3, 1] <- ld[1, 3] <- 0.9
+  data <- list(dict = 1:2, data = list(
+    list(X = NULL, XtX = ld, ref_label = "LD", variable_miss = 1L),
+    list(X = NULL, XtX = diag(3), ref_label = "LD", variable_miss = 4L)
+  ))
+  para <- list(L = 2, P = 4, update_y = c(1, 1), coloc_thresh = 0.9,
+               prioritize_jkstar = TRUE, jk_equiv_corr = 0.8, jk_equiv_loglik = 1)
+  model <- function(r) list(correlation = r, change_loglike = r, res = r)
+  update <- function(other) {
+    models <- list(model(c(0, 0.7, 0, 0.8)), model(other))
+    boost_check_update_jk_focal(models, para, data)$update_temp$real_update_jk
+  }
+  expect_equal(update(c(0, 0.8, 0, 0)), c(2, 2))
+  expect_equal(update(c(0.8, 0, 0, 0)), c(4, NA))
+})
+
+test_that("one round respects explicit NPC cutoffs with and without LD", {
+  ld <- make_validation_ld(100)
+  a <- data.frame(variant = colnames(ld), z = 0, n = 1000)
+  a$z[10] <- 8
+  for (ref in list(ld, NULL)) {
+    fit <- function(ss = list(a, a), ...) {
+      run <- function() colocboost(sumstat = ss, LD = ref,
+                                   M = if (is.null(ref)) 500 else 1, ...)
+      if (!is.null(ref)) return(run())
+      expect_warning(result <- run(), "Without LD")
+      result
+    }
+    expect_equal(fit()$cos_summary$top_variable, "SNP10")
+    expect_null(fit(cos_npc_cutoff = 0.999)$cos_summary)
+    expect_null(fit(npc_outcome_cutoff = 0.999)$cos_summary)
+    if (is.null(ref)) {
+      a$n <- 1e5
+      b <- a
+      b$z[c(10, 80)] <- c(0, 8)
+      expect_length(fit(list(a, b), output_level = 2, cos_npc_cutoff = 0.999)$ucos_details$ucos_outcomes_npc$npc_outcome, 2)
+      expect_null(fit(list(a, b), output_level = 2, npc_outcome_cutoff = 0.2)$ucos_details$ucos_outcomes_npc)
+    }
+  }
+})
+
 test_that("single-update purity maps each trait from the global variant indices", {
   a <- b <- make_validation_ld(101)
   a[10, 11] <- a[11, 10] <- 0.79
