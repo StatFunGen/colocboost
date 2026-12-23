@@ -411,6 +411,7 @@ check_null_post <- function(cb_obj,
     check_cs_change <- cs_change
     if (cb_obj$cb_model_para$L == 1){
       check_null_max_tmp <- cb_obj$cb_model[[j]]$check_null_max_ucos
+      if (isTRUE(cb_obj$cb_model_para$skip_ucos_abs_cutoff) && !is.null(cb_data$data[[j]]$N)) check_null_max_tmp <- 0
     } else {
       check_null_max_tmp <- cb_obj$cb_model[[j]]$check_null_max
     }
@@ -649,11 +650,15 @@ get_cos_evidence <- function(cb_obj, coloc_out, data_info) {
 #' @keywords cb_post_inference
 #' @noRd
 get_ucos_evidence <- function(cb_obj, ucoloc_info) {
+  scale_n <- isTRUE(cb_obj$cb_model_para$skip_ucos_abs_cutoff)
   check_null_max_ucos <- sapply(cb_obj$cb_model, function(cb) cb$check_null_max_ucos)
   normalization_evidence <- lapply(seq_along(ucoloc_info$ucos), function(i) {
     idx <- ucoloc_info$outcome[[i]]
     change <- get_outcome_profile_change(idx, ucoloc_info$ucos[[i]], cb_obj, "uCoS")
-    ratio <- change / check_null_max_ucos[idx]
+    denom <- check_null_max_ucos[idx]
+    n <- cb_obj$cb_data$data[[idx]]$N
+    if (scale_n && !is.null(n)) denom <- denom * sqrt(1000 / (n - 1))
+    ratio <- change / denom
     data.frame(outcome = ucoloc_info$outcome_name[[i]], outcomes_index = idx,
                relative_logLR = ratio, npc_outcome = 1 - exp(-2 * ratio))
   })

@@ -892,6 +892,7 @@ get_model_info <- function(cb_obj, outcome_names = NULL) {
 get_full_output <- function(cb_obj, past_out = NULL, variables = NULL, cb_output = NULL, weaker_ucos = FALSE) {
   cb_model <- cb_obj$cb_model
   cb_model_para <- cb_obj$cb_model_para
+  cb_model_para$skip_ucos_abs_cutoff <- NULL
 
   ## - obtain the order of variables based on the variables names if it has position information
   if (is.null(variables)) {
@@ -964,6 +965,8 @@ get_full_output <- function(cb_obj, past_out = NULL, variables = NULL, cb_output
       remove_weak <- sapply(1:nrow(cs_change), function(ic) {
         outcome_tmp <- cs_change$ucos_outcome[ic]
         delta_tmp <- cs_change$ucos_delta[ic]
+        if (isTRUE(cb_obj$cb_model_para$skip_ucos_abs_cutoff) &&
+            !is.null(cb_obj$cb_data$data[[index_change$col[ic]]]$N)) return(delta_tmp > 0)
         pp <- which(cb_obj$cb_model_para$outcome_names == outcome_tmp)
         check_tmp <- check_null_max_ucos[pp]
         delta_tmp >= check_tmp

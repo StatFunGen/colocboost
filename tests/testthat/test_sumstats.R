@@ -625,7 +625,9 @@ test_that("one round respects explicit NPC cutoffs with and without LD", {
       b <- a
       b$z[c(10, 80)] <- c(0, 8)
       expect_length(fit(list(a, b), output_level = 2, cos_npc_cutoff = 0.999)$ucos_details$ucos_outcomes_npc$npc_outcome, 2)
-      expect_null(fit(list(a, b), output_level = 2, npc_outcome_cutoff = 0.2)$ucos_details$ucos_outcomes_npc)
+      # Both native uCoS score about 0.418 after sample-size scaling.
+      expect_length(fit(list(a, b), output_level = 2, npc_outcome_cutoff = 0.2)$ucos_details$ucos_outcomes_npc$npc_outcome, 2)
+      expect_null(fit(list(a, b), output_level = 2, npc_outcome_cutoff = 0.5)$ucos_details$ucos_outcomes_npc)
     }
   }
 })

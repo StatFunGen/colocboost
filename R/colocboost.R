@@ -91,7 +91,11 @@
 #' @param check_null The cut off value for change conditional objective function. Default is 0.1.
 #' @param check_null_method The metric to check the null sets. Default is "profile"
 #' @param check_null_max The smallest value of change of profile loglikelihood for each outcome in CoS.
-#' @param check_null_max_ucos The smallest value of change of profile loglikelihood for each outcome in uCoS.
+#' @param check_null_max_ucos Absolute cutoff for native uCoS and normalization scale for uCoS NPC (default: \code{0.015}).
+#'   When all outcomes use summary statistics without an LD reference, omitting this argument
+#'   skips the absolute cutoff for outcomes with known sample size \code{n} and uses
+#'   \code{0.015 * sqrt(1000 / (n - 1))} to normalize NPC for both native uCoS and uCoS converted from CoS.
+#'   If \code{n} is missing or a value is supplied explicitly (even \code{0.015}), the cutoff and scale remain fixed.
 #' @param weaker_effect If \code{weaker_effect = TRUE}, consider the weaker single effect due to coupling effects
 #' @param LD_free When \code{LD_free = FALSE}, objective function doesn't include LD information.
 #' @param use_entropy A logic variable to consider the heterogeneity of traits for a single-effect.
@@ -331,6 +335,10 @@ colocboost <- function(X = NULL, Y = NULL, # individual data
   )
 
   # --- post-processing of the colocboost updates
+  # Decide before splitting outcomes: a no-reference trait can also be part of a mixed fit.
+  if (missing(check_null_max_ucos) && is.null(yx_dict) && identical(ref_label, "No_ref")) {
+    cb_obj$cb_model_para$skip_ucos_abs_cutoff <- TRUE
+  }
   message("Performing inference on colocalization events.")
   cb_output <- colocboost_assemble(cb_obj,
     coverage = coverage,
