@@ -114,6 +114,7 @@ Visualization plot for each colocalization event.
 \code{colocboost_plot} generates visualization plots for colocalization events from a ColocBoost analysis.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -135,6 +136,6 @@ for (l in 1:L) {
 res <- colocboost(X = X, Y = Y)
 colocboost_plot(res, plot_cols = 1)
 colocboost_plot(res, plot_cols = 1, outcome_idx = 1:3)
-
+\dontshow{\}) # examplesIf}
 }
 \concept{colocboost_plot}

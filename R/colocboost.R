@@ -116,7 +116,7 @@
 #' \item{ucos_details}{A object with all information for trait-specific effects when \code{output_level = 2}.}
 #' \item{diagnositci_details}{A object with diagnostic details for ColocBoost model when \code{output_level = 3}.}
 #' 
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000

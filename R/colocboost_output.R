@@ -49,7 +49,7 @@
 #' When \code{summary_level = 2} or \code{summary_level = 3}, additional details for trait-specific effects and ambiguous 
 #' colocalization events are included. See \code{\link{get_ucos_summary}} for details on these tables.
 #' 
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000
@@ -138,7 +138,7 @@ get_colocboost_summary <- function(cb_output,
 #' \item{model_info}{A object with detailed information for colocboost model}
 #' \item{ucos_details}{A object with information for trait-specific effects if exists after removing weaker signals.}
 #'
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000
@@ -541,7 +541,7 @@ get_robust_colocalization <- function(cb_output,
 #' \item{model_info}{A object with detailed information for colocboost model}
 #' \item{ucos_details}{A object with information for trait-specific effects if exists after removing weaker signals.}
 #'
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000
@@ -890,7 +890,7 @@ get_ambiguous_colocalization <- function(cb_output,
 #' \item{colocalized_variables}{List of colocalized variables}
 #' \item{colocalized_variables_vcp}{Variant colocalization probabilities for all colocalized variables}
 #'
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000
@@ -1040,7 +1040,7 @@ get_cos_summary <- function(cb_output,
 #'   }
 #' }
 #'
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example with single trait analysis
 #' set.seed(1)
 #' N <- 1000
@@ -1178,7 +1178,7 @@ get_ucos_summary <- function(cb_output, outcome_names = NULL, region_name = NULL
 #'
 #' @return A list of indices of variables in each CoS.
 #'
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000
@@ -1332,7 +1332,7 @@ get_in_cos <- function(weights, coverage = 0.95) {
 #' @return A list containing three matrices (min_abs_cor, max_abs_cor, median_abs_cor) with
 #'   purity statistics for all pairs of CoS. Diagonal elements represent within-CoS purity.
 #'
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000

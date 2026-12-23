@@ -34,7 +34,7 @@ colocboost_post_inference <- function() {
 #'
 #' @return A correlation matrix (LD matrix).
 #'
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000
@@ -71,7 +71,7 @@ get_cormat <- function(X, intercepte = TRUE) {
 #' \item{cluster}{A binary matrix indicating the cluster membership of each variable.}
 #' \item{Q_modularity}{The modularity values for the identified clusters.}
 #'
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # Example usage
 #' set.seed(1)
 #' N <- 100

@@ -371,23 +371,26 @@ test_that("colocboost use_entropy default is FALSE and preserves legacy behavior
 })
 
 test_that("colocboost use_entropy=TRUE can yield different VCP than FALSE under heterogeneous effects", {
-  td <- generate_entropy_test_data()
-  
-  suppressWarnings(suppressMessages({
-    res_F <- colocboost(X = td$X_list, Y = td$Y_list,
-                        use_entropy = FALSE, M = 30, output_level = 2)
-    res_T <- colocboost(X = td$X_list, Y = td$Y_list,
-                        use_entropy = TRUE,  M = 30, output_level = 2)
-  }))
-  
-  if (!is.null(res_F$vcp) && !is.null(res_T$vcp) &&
-      length(res_F$vcp) == length(res_T$vcp)) {
-    expect_false(isTRUE(all.equal(as.numeric(res_F$vcp),
-                                  as.numeric(res_T$vcp),
-                                  tolerance = 1e-12)))
-  } else {
-    succeed("One run returned no colocalization; entropy-vs-uniform comparison skipped")
+  # Orthogonal columns give three traits a shared signal at variant 1 and a close proxy at 2.
+  u <- scale(stats::contr.helmert(256))
+  X <- u[, 1:100]
+  X[, 2] <- X[, 1] + 0.2 * X[, 2]
+  Y <- outer(X[, 1], c(0.6, 0.5, 0.4)) + u[, 101:103]
+
+  suppressMessages({
+    res_F <- colocboost(X = X, Y = Y, use_entropy = FALSE, M = 30, output_level = 2)
+    res_T <- colocboost(X = X, Y = Y, use_entropy = TRUE, M = 30, output_level = 2)
+  })
+
+  for (res in list(res_F, res_T)) {
+    expect_equal(unname(res$cos_details$cos_outcomes$outcome_index), list(1:3))
+    expect_length(res$vcp, ncol(X))
+    expect_true(all(is.finite(res$vcp)))
+    expect_equal(which.max(unname(res$vcp)), 1L)
   }
+  expect_false(isTRUE(all.equal(as.numeric(res_F$vcp),
+                                as.numeric(res_T$vcp),
+                                tolerance = 1e-12)))
 })
 
 test_that("colocboost use_entropy flag is propagated into cb_model_para", {

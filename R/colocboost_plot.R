@@ -39,7 +39,7 @@
 #'
 #' @return Visualization plot for each colocalization event.
 #'
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000

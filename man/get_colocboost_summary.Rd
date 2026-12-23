@@ -77,6 +77,7 @@ When \code{summary_level = 2} or \code{summary_level = 3}, additional details fo
 colocalization events are included. See \code{\link{get_ucos_summary}} for details on these tables.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -97,7 +98,7 @@ for (l in 1:L) {
 }
 res <- colocboost(X = X, Y = Y)
 get_colocboost_summary(res)
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other colocboost_inference: 

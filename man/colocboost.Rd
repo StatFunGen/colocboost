@@ -246,6 +246,7 @@ There is an additional step to help merge the confidence sets with small \code{b
 that may arise from small sample sizes or discrepancies in minor allele frequencies (MAF) across different confidence sets.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -266,6 +267,6 @@ for (l in 1:L) {
 }
 res <- colocboost(X = X, Y = Y)
 res$cos_details$cos$cos_index
-
+\dontshow{\}) # examplesIf}
 }
 \concept{colocboost}
