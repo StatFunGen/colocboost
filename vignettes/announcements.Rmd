@@ -10,7 +10,7 @@ vignette: >
 
 ## ColocBoost on the media
 
-- *April 20, 2025*: Manuscript describing ColocBoost methods with applications is posted on [medRxiv](https://doi.org/10.1101/2025.04.17.25326042).
+- *April 20, 2025*: The [ColocBoost preprint](https://www.medrxiv.org/content/10.1101/2025.04.17.25326042v3.full) was posted on medRxiv.
 - *May 2, 2025*: `colocboost` R package is available on [CRAN](https://CRAN.R-project.org/package=colocboost).
 
 ## Software updates

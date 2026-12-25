@@ -199,7 +199,10 @@ to merge colocalized sets, which may resulting in a huge set.}
 
 \item{check_null_max}{The smallest value of change of profile loglikelihood for each outcome in CoS.}
 
-\item{check_null_max_ucos}{The smallest value of change of profile loglikelihood for each outcome in uCoS.}
+\item{check_null_max_ucos}{Absolute cutoff for native uCoS and normalization scale for uCoS NPC (default: \code{0.015}).
+When all outcomes use summary statistics without an LD reference, this argument is ignored.
+Native uCoS and uCoS converted from CoS use the surviving outcome's regional Bonferroni
+screen and a fixed reference sample size of 1,000 for NPC, without changing the fit.}
 
 \item{weaker_effect}{If \code{weaker_effect = TRUE}, consider the weaker single effect due to coupling effects}
 
@@ -242,6 +245,7 @@ There is an additional step to help merge the confidence sets with small \code{b
 that may arise from small sample sizes or discrepancies in minor allele frequencies (MAF) across different confidence sets.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -262,6 +266,6 @@ for (l in 1:L) {
 }
 res <- colocboost(X = X, Y = Y)
 res$cos_details$cos$cos_index
-
+\dontshow{\}) # examplesIf}
 }
 \concept{colocboost}

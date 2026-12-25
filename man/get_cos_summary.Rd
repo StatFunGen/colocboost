@@ -43,6 +43,7 @@ A summary table for colocalization events with the following columns:
 \code{get_cos_summary} get the colocalization summary table with or without the outcomes of interest.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -63,7 +64,7 @@ for (l in 1:L) {
 }
 res <- colocboost(X = X, Y = Y)
 get_cos_summary(res)
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other colocboost_utilities: 

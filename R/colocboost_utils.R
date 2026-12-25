@@ -44,7 +44,6 @@ merge_cos_ucos <- function(cb_obj, out_cos, out_ucos, coverage = 0.95,
   # - remove overlap between coloc_sets and single_sets
   is_overlap <- is_highLD <- c()
   for (i in 1:length(coloc_sets)) {
-    # cset1 <- coloc_sets[[i]]
     coloc_outcome <- out_cos$cos$coloc_outcomes[[i]]
     ttmp <- as.numeric(gsub("[^0-9.]+", "", colnames(out_cos$cos$avWeight[[i]])))
     pos_name <- order(ttmp)
@@ -67,7 +66,6 @@ merge_cos_ucos <- function(cb_obj, out_cos, out_ucos, coverage = 0.95,
           P = cb_obj$cb_model_para$P,
           ref_label = cb_obj$cb_data$data[[X_dict]]$ref_label
         )
-        # is.between <- length(intersect(cset1, cset2)) != 0
         is.between <- (abs(res[2] - 1) < tol)
         if (is.between) {
           is_overlap <- c(is_overlap, j)
@@ -98,9 +96,7 @@ merge_cos_ucos <- function(cb_obj, out_cos, out_ucos, coverage = 0.95,
         res <- Reduce(pmax, res)
         min_between <- res[1]
         max_between <- res[2]
-        ave_between <- res[3]
         is.between <- ((min_between > median_cos_abs_corr) & (abs(max_between - 1) < tol))
-        # is.between <- (min_between>min_abs_corr) * (abs(max_between-1)<tol) * (ave_between>median_cos_abs_corr)
         if (is.between) {
           is_overlap <- c(is_overlap, j)
           # -- add weight
@@ -129,6 +125,7 @@ merge_cos_ucos <- function(cb_obj, out_cos, out_ucos, coverage = 0.95,
       out_ucos$purity_each <- NULL
     } else {
       out_ucos$ucos_each <- ucos_each[-is_overlap]
+      out_ucos$ucos_outcome <- out_ucos$ucos_outcome[-is_overlap]
       out_ucos$avW_ucos_each <- out_ucos$avW_ucos_each[, -is_overlap, drop = FALSE]
       out_ucos$change_obj_each <- change_obj_each[-is_overlap, , drop = FALSE]
       out_ucos$purity_each <- out_ucos$purity_each[-is_overlap, , drop = FALSE]
@@ -136,6 +133,7 @@ merge_cos_ucos <- function(cb_obj, out_cos, out_ucos, coverage = 0.95,
   }
   if (length(out_ucos$ucos_each) == 0) {
     out_ucos$ucos_each <- NULL
+    out_ucos$ucos_outcome <- NULL
     out_ucos$avW_ucos_each <- NULL
     out_ucos$change_obj_each <- NULL
     out_ucos$purity_each <- NULL
@@ -214,7 +212,7 @@ merge_ucos <- function(cb_obj, past_out,
 
   # calculate between purity
   ncsets <- length(ucos_each)
-  min_between <- max_between <- ave_between <- matrix(0, nrow = ncsets, ncol = ncsets)
+  min_between <- max_between <- matrix(0, nrow = ncsets, ncol = ncsets)
   overlap_pairs <- .merge_ucos_overlap_pairs(ucos_each)
   if (nrow(overlap_pairs) > 0L) {
     for (pair_idx in seq_len(nrow(overlap_pairs))) {
@@ -264,10 +262,8 @@ merge_ucos <- function(cb_obj, past_out,
       }
       min_between[i.between, j.between] <- min_between[j.between, i.between] <- res[1]
       max_between[i.between, j.between] <- max_between[j.between, i.between] <- res[2]
-      ave_between[i.between, j.between] <- ave_between[j.between, i.between] <- res[3]
     }
   }
-  # is.between <- (min_between>min_abs_corr) * (abs(max_between-1)<tol) * (ave_between>median_cos_abs_corr)
   is.between <- ((min_between > median_cos_abs_corr) & (abs(max_between - 1) < tol))
   if (sum(is.between) != 0) {
     temp <- sapply(1:nrow(is.between), function(x) {
@@ -332,7 +328,7 @@ merge_ucos <- function(cb_obj, past_out,
       }
       purity_all <- do.call(rbind, purity)
       purity_all <- as.data.frame(purity_all)
-      colnames(purity_all) <- c("min_abs_corr", "mean_abs_corr", "median_abs_corr")
+      colnames(purity_all) <- c("min_abs_corr", "max_abs_corr", "median_abs_corr")
       if (is.null(median_abs_corr)) {
         is_pure <- which(purity_all[, 1] >= min_abs_corr)
       } else {
@@ -374,11 +370,13 @@ merge_ucos <- function(cb_obj, past_out,
       # - remove single
       if (length(is_merged) == length(ucos_each)) {
         out_ucos$ucos_each <- NULL
+        out_ucos$ucos_outcome <- NULL
         out_ucos$avW_ucos_each <- NULL
         out_ucos$change_obj_each <- NULL
         out_ucos$purity_each <- NULL
       } else {
         out_ucos$ucos_each <- ucos_each[-is_merged]
+        out_ucos$ucos_outcome <- out_ucos$ucos_outcome[-is_merged]
         out_ucos$avW_ucos_each <- out_ucos$avW_ucos_each[, -is_merged, drop = FALSE]
         out_ucos$change_obj_each <- change_obj_each[-is_merged, , drop = FALSE]
         out_ucos$purity_each <- out_ucos$purity_each[-is_merged, , drop = FALSE]
@@ -435,7 +433,7 @@ merge_sets <- function(vec) {
 get_avWeigth <- function(cb_model, coloc_outcomes, update, pos.coloc, name_weight = FALSE) {
   avWeight <- lapply(coloc_outcomes, function(i) {
     pos <- which(update[i, ] != 0)
-    weight <- cb_model[[i]]$weights_path[match(pos.coloc, pos), ]
+    cb_model[[i]]$weights_path[match(pos.coloc, pos), ]
   })
   avWeight <- do.call(cbind, avWeight)
   if (name_weight) {
@@ -464,18 +462,8 @@ get_max_profile <- function(cb_obj, check_null_max = 0.025,
 }
 
 
-# ### Function for check cs for each weight
-# w_cs <- function(weights, coverage = 0.95) {
-#   indices <- unlist(get_in_cos(weights, coverage = coverage))
-#   result <- rep(0, length(weights))
-#   result[indices] <- 1
-#   return(result)
-# }
-
-### Function for check cs for each weight
 w_cs <- function(weights, coverage = 0.95) {
-  indices <- unlist(get_in_cos(weights, coverage = coverage))
-  return(indices)
+  get_in_cos(weights, coverage = coverage)[[1L]]
 }
 
 #' Pure R implementation (fallback)
@@ -514,7 +502,6 @@ get_merge_ordered_with_indices <- function(vector_list) {
   
   # Convert all vectors to character
   vector_list <- lapply(vector_list, as.character)
-  n_vectors <- length(vector_list)
   # Step 1: Get all unique elements
   all_elements <- unique(unlist(vector_list))
   n_elements <- length(all_elements)
@@ -609,10 +596,8 @@ get_data_info <- function(cb_obj) {
   n_variables <- cb_obj$cb_model_para$P
   analysis_outcome <- cb_obj$cb_model_para$outcome_names
   variables <- cb_obj$cb_data$variable.names
-  focal_outcome <- NULL
   is_focal <- rep(FALSE, n_outcome)
   if (!is.null(cb_obj$cb_model_para$focal_outcome_idx)) {
-    focal_outcome <- analysis_outcome[cb_obj$cb_model_para$focal_outcome_idx]
     is_focal[cb_obj$cb_model_para$focal_outcome_idx] <- TRUE
   }
   is_sumstat <- grepl("sumstat_outcome", names(cb_obj$cb_data$data))
@@ -660,12 +645,6 @@ get_cos_details <- function(cb_obj, coloc_out, data_info = NULL) {
   ### ----- Define the colocalization results
   coloc_sets <- coloc_out$cos
   if (length(coloc_sets) != 0) {
-    # - colocalization outcome configurations
-    tmp <- get_cos_evidence(cb_obj, coloc_out, data_info)
-    normalization_evidence <- tmp$normalization_evidence
-    npc <- tmp$npc
-    cos_min_npc_outcome <- sapply(normalization_evidence, function(cp) min(cp$npc_outcome))
-
     # - colocalized outcomes
     analysis_outcome <- cb_obj$cb_model_para$outcome_names
     coloc_outcome_index <- coloc_outcome <- list()
@@ -679,28 +658,11 @@ get_cos_details <- function(cb_obj, coloc_out, data_info = NULL) {
       }
     }
     names(coloc_outcome) <- names(coloc_outcome_index) <- colocset_names
-    names(npc) <- names(normalization_evidence) <- names(cos_min_npc_outcome) <- colocset_names
     coloc_outcomes <- list("outcome_index" = coloc_outcome_index, "outcome_name" = coloc_outcome)
 
-    # - colocalized sets for variables
-    coloc_csets_variableidx <- coloc_out$cos
-    coloc_csets_variablenames <- lapply(coloc_csets_variableidx, function(coloc_tmp) {
-      cb_obj$cb_model_para$variables[coloc_tmp]
-    })
-    coloc_csets_variableidx <- lapply(coloc_csets_variablenames, function(variable) match(variable, data_info$variables))
-    names(coloc_csets_variableidx) <- names(coloc_csets_variablenames) <- colocset_names
-    coloc_csets_original <- list("cos_index" = coloc_csets_variableidx, "cos_variables" = coloc_csets_variablenames)
-
-    # - colocalized set cs_change
-    cs_change <- coloc_out$cs_change
-    rownames(cs_change) <- colocset_names
-    colnames(cs_change) <- analysis_outcome
-
     # - VCP
-    cos_weights <- lapply(coloc_out$avWeight, function(w) {
-      pos <- match(data_info$variables, cb_obj$cb_model_para$variables)
-      return(w[pos, , drop = FALSE])
-    })
+    pos <- match(data_info$variables, cb_obj$cb_model_para$variables)
+    cos_weights <- lapply(coloc_out$avWeight, function(w) w[pos, , drop = FALSE])
     int_weight <- lapply(cos_weights, get_integrated_weight, 
                          weight_fudge_factor = cb_obj$cb_model_para$weight_fudge_factor,
                          use_entropy = cb_obj$cb_model_para$use_entropy,
@@ -739,18 +701,22 @@ get_cos_details <- function(cb_obj, coloc_out, data_info = NULL) {
     }
     purity_all <- do.call(rbind, purity)
     purity_all <- as.data.frame(purity_all)
-    colnames(purity_all) <- c("min_abs_corr", "mean_abs_corr", "median_abs_corr")
+      colnames(purity_all) <- c("min_abs_corr", "max_abs_corr", "median_abs_corr")
     coloc_out$purity <- purity_all
     if (is.null(cb_obj$cb_model_para$median_abs_corr)) {
       is_pure <- which(purity_all[, 1] >= cb_obj$cb_model_para$min_abs_corr)
     } else {
       is_pure <- which(purity_all[, 1] >= cb_obj$cb_model_para$min_abs_corr | purity_all[, 3] >= cb_obj$cb_model_para$median_abs_corr)
     }
-    if (length(is_pure)==0){
-      coloc_results <- NULL
-      vcp <- NULL
-      return(list("cos_results" = coloc_results, "vcp" = vcp))
-    } else if (length(is_pure)!=length(cos_re_idx)){
+    if (!length(is_pure)) return(list(cos_results = NULL, vcp = NULL))
+    # Build the uCoS cache only after all CoS purity draws.
+    tmp <- get_cos_evidence(cb_obj, coloc_out, data_info)
+    normalization_evidence <- tmp$normalization_evidence
+    ucos_cache <- tmp$ucos_cache
+    npc <- tmp$npc
+    cos_min_npc_outcome <- sapply(normalization_evidence, function(cp) min(cp$npc_outcome))
+    names(npc) <- names(normalization_evidence) <- names(cos_min_npc_outcome) <- colocset_names
+    if (length(is_pure) != length(cos_re_idx)) {
       int_weight = int_weight[is_pure]
       coloc_csets <- lapply(coloc_csets, function(cs) cs[is_pure])
       coloc_outcomes <- lapply(coloc_outcomes, function(cs) cs[is_pure])
@@ -839,38 +805,31 @@ get_cos_details <- function(cb_obj, coloc_out, data_info = NULL) {
       "cos_top_variables" = coloc_hits,
       "cos_weights" = cos_weights
     )
+    if (length(ucos_cache)) {
+      coloc_results$ucos_cache <- stats::setNames(ucos_cache[is_pure], sub(":.*", "", colocset_names))
+    }
 
 
     # - missing variable and warning message
-    missing_variables_idx <- Reduce(union, lapply(cb_obj$cb_data$data, function(cb) cb$variable_miss))
-    missing_variables <- cb_obj$cb_model_para$variables[missing_variables_idx]
-    cos_missing_variables_idx <- lapply(coloc_csets_original$cos_variables, function(variable) {
-      missing <- intersect(variable, missing_variables)
-      if (length(missing) != 0) {
-        match(missing, data_info$variables)
-      } else {
-        NULL
-      }
-    })
-    cos_missing_variables <- lapply(cos_missing_variables_idx, function(variable) {
-      if (!is.null(variable)) {
-        data_info$variables[variable]
-      } else {
-        NULL
-      }
-    })
-    warning_needed <- any(!sapply(cos_missing_variables, is.null))
-    if (warning_needed) {
-      is_missing <- which(!sapply(cos_missing_variables, is.null))
-      cos_missing_variables_idx <- cos_missing_variables_idx[is_missing]
-      cos_missing_variables <- cos_missing_variables[is_missing]
+    missing_by_trait <- lapply(cb_obj$cb_data$data, function(cb) cb$variable_miss)
+    # A missing variant and an observed Z of zero look identical in data_info.
+    if (all(vapply(cb_obj$cb_data$data, function(d) identical(d$ref_label, "No_ref"), logical(1)))) {
+      coloc_results$ser_missing <- missing_by_trait
+      coloc_results$ucos_reference <- cb_obj$cb_model_para$ucos_reference
+    }
+    cos_missing_variables <- Map(function(variants, traits) {
+      missing <- unlist(missing_by_trait[traits], use.names = FALSE)
+      intersect(variants, cb_obj$cb_model_para$variables[missing])
+    }, coloc_csets$cos_variables, coloc_outcomes$outcome_index)
+    cos_missing_variables <- cos_missing_variables[lengths(cos_missing_variables) > 0L]
+    if (length(cos_missing_variables)) {
+      cos_missing_variables_idx <- lapply(cos_missing_variables, match, table = data_info$variables)
       cos_missing_vcp <- lapply(cos_missing_variables_idx, function(idx) {
         vcp[idx]
       })
       warning_message <- paste(
         "CoS", paste(names(cos_missing_variables_idx), collapse = ","),
-        "contains missing variables in at least one outcome.",
-        "The missing variables will cause the ~0 VCP scores."
+        "contains variants missing in at least one participating outcome."
       )
       cos_warnings <- list(
         "cos_missing_info" = list(
@@ -934,6 +893,7 @@ get_model_info <- function(cb_obj, outcome_names = NULL) {
 get_full_output <- function(cb_obj, past_out = NULL, variables = NULL, cb_output = NULL, weaker_ucos = FALSE) {
   cb_model <- cb_obj$cb_model
   cb_model_para <- cb_obj$cb_model_para
+  cb_model_para$ucos_reference <- NULL
 
   ## - obtain the order of variables based on the variables names if it has position information
   if (is.null(variables)) {
@@ -992,25 +952,15 @@ get_full_output <- function(cb_obj, past_out = NULL, variables = NULL, cb_output
       names(specific_cs_variableidx) <- names(specific_cs_variablenames) <- specific_cs_names
       specific_css <- list("ucos_index" = specific_cs_variableidx, "ucos_variables" = specific_cs_variablenames)
 
-      # - specific set cs_change 
-      cs_change <- out_ucos$change_obj_each
-      rownames(cs_change) <- specific_cs_names
-      colnames(cs_change) <- analysis_outcome
-      index_change <- as.data.frame(which(cs_change != 0, arr.ind = TRUE))
-      change_outcomes <- analysis_outcome[index_change$col]
-      change_values <- diag(as.matrix(cs_change[index_change$row, index_change$col]))
-      cs_change <- data.frame("ucos_outcome" = change_outcomes, "ucos_delta" = change_values)
-
-      # - filter weak ucos
-      check_null_max_ucos <- sapply(cb_model, function(cb) cb$check_null_max_ucos)
-      remove_weak <- sapply(1:nrow(cs_change), function(ic) {
-        outcome_tmp <- cs_change$ucos_outcome[ic]
-        delta_tmp <- cs_change$ucos_delta[ic]
-        pp <- which(cb_obj$cb_model_para$outcome_names == outcome_tmp)
-        check_tmp <- check_null_max_ucos[pp]
-        delta_tmp >= check_tmp
-      })
-      keep_ucos <- which(remove_weak)
+      # Pure no-LD candidates have already passed the regional screen.
+      keep_ucos <- seq_along(specific_outcome_index)
+      if (is.null(cb_obj$cb_model_para$ucos_reference)) {
+        cs_change <- out_ucos$change_obj_each
+        index_change <- as.data.frame(which(cs_change != 0, arr.ind = TRUE))
+        change_values <- diag(as.matrix(cs_change[index_change$row, index_change$col]))
+        check_null_max_ucos <- sapply(cb_model, function(cb) cb$check_null_max_ucos)
+        keep_ucos <- which(change_values >= check_null_max_ucos[index_change$col])
+      }
       if (length(keep_ucos) == 0) {
         specific_results <- NULL
       } else {
@@ -1018,7 +968,6 @@ get_full_output <- function(cb_obj, past_out = NULL, variables = NULL, cb_output
         specific_outcomes$outcome_name <- specific_outcomes$outcome_name[keep_ucos]
         specific_css$ucos_index <- specific_css$ucos_index[keep_ucos]
         specific_css$ucos_variables <- specific_css$ucos_variables[keep_ucos]
-        cs_change <- cs_change[keep_ucos, , drop = FALSE]
         out_ucos$avW_ucos_each <- out_ucos$avW_ucos_each[, keep_ucos, drop = FALSE]
         specific_cs_names <- specific_cs_names[keep_ucos]
         out_ucos$purity_each <- out_ucos$purity_each[keep_ucos, , drop = FALSE]

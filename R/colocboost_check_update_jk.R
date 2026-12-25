@@ -115,7 +115,6 @@ boost_check_update_jk_nofocal <- function(cb_model, cb_model_para, cb_data) {
   } else {
     # -- extract data and model based on pos.update
     model_update <- cb_model[pos.update]
-    # data_update = cb_data$data[pos.update]
     X_dict <- cb_data$dict[pos.update]
 
     # -- define jk and jk_each
@@ -123,9 +122,6 @@ boost_check_update_jk_nofocal <- function(cb_model, cb_model_para, cb_data) {
     abs_cor_vals_each <- abs(cor_vals_each)
     abs_cor_vals <- rowSums(abs_cor_vals_each)
 
-    # jk <- which(abs_cor_vals == max(abs_cor_vals))
-    # jk <- ifelse(length(jk) == 1, jk, sample(jk, 1))
-    # jk_each <- apply(abs_cor_vals_each, 2, which.max)
     jk <- which.max(abs_cor_vals)
     jk_each <- sapply(1:ncol(abs_cor_vals_each), function(j) which.max(abs_cor_vals_each[, j]))
     update_jk[c(1, pos.update + 1)] <- c(jk, jk_each)
@@ -389,7 +385,6 @@ boost_check_update_jk_focal <- function(cb_model, cb_model_para, cb_data,
   prioritize_jkstar <- cb_model_para$prioritize_jkstar 
   jk_equiv_corr <- cb_model_para$jk_equiv_corr 
   jk_equiv_loglik <- cb_model_para$jk_equiv_loglik 
-  func_compare <- cb_model_para$func_compare 
   coloc_thresh <- cb_model_para$coloc_thresh 
 
   # - update only Ys which is not stop
@@ -406,13 +401,11 @@ boost_check_update_jk_focal <- function(cb_model, cb_model_para, cb_data,
   } else {
     # -- extract data and model based on pos.update
     model_update <- cb_model[pos.update]
-    # data_update = cb_data$data[pos.update]
     X_dict <- cb_data$dict[pos.update]
 
     # -- define jk and jk_each
     cor_vals_each <- do.call(cbind, lapply(model_update, function(cc) as.vector(cc$correlation)))
     abs_cor_vals_each <- abs(cor_vals_each)
-    # jk_each <- apply(abs_cor_vals_each, 2, which.max)
     jk_each <- sapply(1:ncol(abs_cor_vals_each), function(j) which.max(abs_cor_vals_each[, j]))
     pp_focal <- which(pos.update == focal_outcome_idx)
     jk_focal <- jk_each[pp_focal]
@@ -421,28 +414,19 @@ boost_check_update_jk_focal <- function(cb_model, cb_model_para, cb_data,
     data_update <- cb_data$data[pos.update]
     variable_missing <- Reduce("intersect", lapply(data_update[-pp_focal], function(d) d$variable_miss))
     if (jk_focal %in% variable_missing) {
-      # ---- first, check LD between jk_focal and jk_each based on focal LD
-      ld <- sapply(jk_each[-pp_focal], function(jki) {
-        get_LD_jk1_jk2(jk_focal, jki,
-          X = cb_data$data[[X_dict[pp_focal]]]$X,
-          XtX = cb_data$data[[X_dict[pp_focal]]]$XtX,
-          N = cb_data$data[[X_dict[pp_focal]]]$N,
-          remain_jk = 1:cb_model_para$P,
-          ref_label = cb_data$data[[X_dict[pp_focal]]]$ref_label
-        )
-      })
-      # ----- second, if within the same LD buddies, select the following variants
-      if (max(ld) > jk_equiv_corr) {
+      # The focal LD panel contains only its observed variants, in target order.
+      remain_jk <- setdiff(seq_len(cb_model_para$P), data_update[[pp_focal]]$variable_miss)
+      ref <- cb_data$data[[X_dict[pp_focal]]]
+      focal_ld <- function(j) {
+        get_LD_jk1_jk2(jk_focal, j, X = ref$X, XtX = ref$XtX, N = ref$N,
+                       remain_jk = remain_jk, ref_label = ref$ref_label)
+      }
+      other_leads <- intersect(jk_each[-pp_focal], remain_jk)
+      if (jk_focal %in% remain_jk && any(vapply(other_leads, focal_ld, numeric(1)) > jk_equiv_corr)) {
         cor_focal <- abs_cor_vals_each[, pp_focal]
         order_cor <- order(cor_focal, decreasing = TRUE)
-        jk_focal_tmp <- setdiff(order_cor, variable_missing)[1]
-        # ----- third, if picked variant within the same LD buddies
-        ld_tmp <- get_LD_jk1_jk2(jk_focal, jk_focal_tmp,
-          XtX = cb_data$data[[X_dict[pp_focal]]]$XtX,
-          remain_jk = 1:cb_model_para$P,
-          ref_label = cb_data$data[[X_dict[pp_focal]]]$ref_label
-        )
-        if (ld_tmp > jk_equiv_corr) {
+        jk_focal_tmp <- setdiff(intersect(order_cor, remain_jk), variable_missing)[1]
+        if (focal_ld(jk_focal_tmp) > jk_equiv_corr) {
           jk_focal <- jk_focal_tmp
           jk_each[pp_focal] <- jk_focal
         }

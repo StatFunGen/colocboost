@@ -218,43 +218,48 @@ colocboost_diagLD <- function(cb_model, cb_model_para, cb_data) {
       jk_temp <- which(temp == max(temp))
       return(ifelse(length(jk_temp) == 1, jk_temp, sample(jk_temp, 1)))
     })
-    weights <- c()
-    for (iy in pos.update) {
-      update_status <- rep(0, cb_model_para$L)
-      real_update_jk <- rep(NA, cb_model_para$L)
-      update_status[iy] <- -1
-      jk <- jk_each[which(pos.update == iy)]
-      real_update_jk[iy] <- jk
-      cb_model_para$update_temp <- list(
-        "update_status" = update_status,
-        "real_update_jk" = real_update_jk
+    no_LD <- any(sapply(X_dict, function(d) identical(cb_data$data[[d]]$ref_label, "No_ref")))
+    if (no_LD) {
+      cate <- group_outcomes_no_LD(get_lbf_no_LD(cb_model, cb_data, pos.update))
+    } else {
+      weights <- c()
+      for (iy in pos.update) {
+        update_status <- rep(0, cb_model_para$L)
+        real_update_jk <- rep(NA, cb_model_para$L)
+        update_status[iy] <- -1
+        jk <- jk_each[which(pos.update == iy)]
+        real_update_jk[iy] <- jk
+        cb_model_para$update_temp <- list(
+          "update_status" = update_status,
+          "real_update_jk" = real_update_jk
+        )
+        # - update cb_model
+        cb_model_tmp <- colocboost_update(
+          cb_model_tmp,
+          cb_model_para,
+          cb_data
+        )
+        weights <- rbind(weights, unlist(cb_model_tmp[[iy]]$weights_path))
+      }
+      ###### overlap weights
+      overlap_pair <- check_pair_overlap(weights, coverage = 0.95)
+      ###### change change loglikelihood
+      change_each_pair <- check_pair_jkeach(jk_each, pos.update,
+        model_update = model_update,
+        cb_data = cb_data,
+        X_dict = X_dict,
+        jk_equiv_corr = cb_model_para$jk_equiv_corr,
+        jk_equiv_loglik = cb_model_para$jk_equiv_loglik
       )
-      # - update cb_model
-      cb_model_tmp <- colocboost_update(
-        cb_model_tmp, 
-        cb_model_para, 
-        cb_data
-      )
-      weights <- rbind(weights, unlist(cb_model_tmp[[iy]]$weights_path))
+      change_each_pair <- change_each_pair * overlap_pair
+      # define category with same jk
+      temp <- sapply(1:nrow(change_each_pair), function(x) {
+        tt <- c(x, which(change_each_pair[x, ] != 0))
+        return(paste0(sort(tt), collapse = ";"))
+      })
+      temp <- merge_sets(temp)
+      cate <- lapply(temp, function(x) as.numeric(unlist(strsplit(x, ";"))))
     }
-    ###### overlap weights
-    overlap_pair <- check_pair_overlap(weights, coverage = 0.95)
-    ###### change change loglikelihood
-    change_each_pair <- check_pair_jkeach(jk_each, pos.update,
-      model_update = model_update,
-      cb_data = cb_data,
-      X_dict = X_dict,
-      jk_equiv_corr = cb_model_para$jk_equiv_corr,
-      jk_equiv_loglik = cb_model_para$jk_equiv_loglik
-    )
-    change_each_pair <- change_each_pair * overlap_pair
-    # define category with same jk
-    temp <- sapply(1:nrow(change_each_pair), function(x) {
-      tt <- c(x, which(change_each_pair[x, ] != 0))
-      return(paste0(sort(tt), collapse = ";"))
-    })
-    temp <- merge_sets(temp)
-    cate <- lapply(temp, function(x) as.numeric(unlist(strsplit(x, ";"))))
     update_jk <- rep(NA, cb_model_para$L + 1)
     real_update <- lapply(cate, function(cate_each) {
       update_status <- rep(0, cb_model_para$L)
@@ -313,6 +318,109 @@ colocboost_diagLD <- function(cb_model, cb_model_para, cb_data) {
   return(cb_obj)
 }
 
+
+# SER: each trait has no effect or one effect (equal prior odds), uniform over observed variants.
+# A shared effect is uniform over the intersection. The sharing cutoff is independent of CoS coverage.
+.ser_share_cutoff <- 0.95
+group_outcomes_no_LD <- function(lbf, share_cutoff = .ser_share_cutoff) {
+  do.call(c, lapply(join_outcomes_no_LD(lbf), check_group_no_LD, lbf = lbf, share_cutoff = share_cutoff))
+}
+
+# Greedily join groups under a CRP prior (concentration 1). Save each split for rechecking.
+join_outcomes_no_LD <- function(lbf) {
+  observed <- is.finite(lbf)                                # variants that can be the causal variant of each outcome (later, of each group)
+  n_obs <- colSums(observed)
+  nodes <- lapply(seq_len(ncol(lbf)), function(l) list(members = l, parts = NULL))
+  log_bf <- matrixStats::colLogSumExps(lbf) - log(n_obs)    # log Bayes factor of an outcome: one causal variant against no effect
+  effect <- stats::plogis(log_bf, log.p = TRUE)             # log probability that the outcome has an effect
+  alpha <- exp(sweep(lbf, 2, log_bf + log(n_obs)))          # SER posterior of the causal variant
+  same <- crossprod(alpha)                                  # probability that two independent draws are the same variant
+  common <- crossprod(observed)                             # number of variants observed for both
+  while (length(nodes) > 1) {
+    size <- vapply(nodes, function(nd) length(nd$members), 1)
+    # same / (common / (n_obs * n_obs)): against the prior probability of the same variant (1 / P when all P variants are observed)
+    log_odds <- log(same * (outer(n_obs, n_obs) / common)) + outer(effect, effect, "+") +
+      outer(size, size, function(a, b) lgamma(a + b) - lgamma(a) - lgamma(b))
+    log_odds[common == 0] <- -Inf                           # no variant observed for both: they cannot share
+    diag(log_odds) <- -Inf
+    if (max(log_odds) <= 0) break
+    pair <- sort(arrayInd(which.max(log_odds), dim(log_odds)))
+    i <- pair[1]
+    j <- pair[2]
+    nodes[[i]] <- list(members = sort(c(nodes[[i]]$members, nodes[[j]]$members)), parts = list(nodes[[i]], nodes[[j]]))
+    nodes[[j]] <- NULL
+    joint <- alpha[, i] * alpha[, j]
+    alpha[, i] <- joint / sum(joint)
+    observed[, i] <- observed[, i] & observed[, j]
+    effect[i] <- 0
+    alpha <- alpha[, -j, drop = FALSE]
+    observed <- observed[, -j, drop = FALSE]
+    n_obs <- colSums(observed)
+    effect <- effect[-j]
+    same <- same[-j, -j, drop = FALSE]
+    same[i, ] <- same[, i] <- crossprod(alpha, alpha[, i])
+    common <- crossprod(observed)
+  }
+  return(nodes)
+}
+
+# The joint score is the same for every member; break ties by conditional support.
+weakest_no_LD <- function(share, lbf, share_cutoff = .ser_share_cutoff) {
+  if (min(share, get_coloc_prob(lbf)) >= share_cutoff) return(integer(0))
+  which.min(share)
+}
+
+# Recheck removed traits within their original subgroups.
+check_group_no_LD <- function(node, lbf, share_cutoff) {
+  g <- node$members
+  apart <- integer(0)
+  while (length(g) > 1) {
+    group <- lbf[, g, drop = FALSE]
+    k <- weakest_no_LD(get_share_prob(group), group, share_cutoff)
+    if (!length(k)) break
+    apart <- c(apart, g[k])
+    g <- g[-k]
+  }
+  earlier <- function(nd) {                                 # largest sub-groups made only of outcomes set apart
+    if (all(nd$members %in% apart)) return(list(nd))
+    if (is.null(nd$parts)) return(list())
+    c(earlier(nd$parts[[1]]), earlier(nd$parts[[2]]))
+  }
+  c(list(g), do.call(c, lapply(earlier(node), check_group_no_LD, lbf = lbf, share_cutoff = share_cutoff)))
+}
+
+# Conditional on the others sharing: shared, no effect and independent effect have equal prior odds.
+get_share_prob <- function(lbf) {
+  separate <- -stats::plogis(-(matrixStats::colLogSumExps(lbf) - log(colSums(is.finite(lbf)))), log.p = TRUE)   # log(1 + Bayes factor): no effect or an own causal variant
+  all <- rowSums(lbf)
+  if (!any(is.finite(all))) return(rep(0, ncol(lbf)))      # no variant observed for all outcomes: they cannot share
+  shared <- matrixStats::logSumExp(all)
+  stats::plogis(sapply(seq_len(ncol(lbf)), function(l) {
+    rest <- rowSums(lbf[, -l, drop = FALSE])
+    shared - matrixStats::logSumExp(rest) + (log(sum(is.finite(rest))) - log(sum(is.finite(all)))) - separate[l]
+  }))
+}
+
+# Grouping only: sharing versus independent traits. Independent draws may select the same variant.
+get_coloc_prob <- function(lbf) {
+  separate <- -stats::plogis(-(matrixStats::colLogSumExps(lbf) - log(colSums(is.finite(lbf)))), log.p = TRUE)
+  all <- rowSums(lbf)
+  if (!any(is.finite(all))) return(rep(0, ncol(lbf)))
+  rep(stats::plogis(matrixStats::logSumExp(all) - log(sum(is.finite(all))) - sum(separate)), ncol(lbf))
+}
+
+# - log Bayes factors of all variants (rows) for some outcomes (columns); a variant missing for an outcome cannot be its causal variant
+get_lbf_no_LD <- function(cb_model, cb_data, outcomes) {
+  sapply(outcomes, function(i) {
+    observed_ser_lbf(cb_model[[i]]$z, cb_data$data[[i]]$variable_miss)
+  })
+}
+
+observed_ser_lbf <- function(z, missing_idx) {
+  lbf <- get_ser_lbf(z)
+  lbf[missing_idx] <- -Inf
+  lbf
+}
 
 #' Check for overlapping causal effects between trait pairs
 #'

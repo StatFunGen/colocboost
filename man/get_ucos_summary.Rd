@@ -69,6 +69,7 @@ associations from ColocBoost results. This is particularly useful for examining 
 or for summarizing results from single-trait FineBoost analyses.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example with single trait analysis
 set.seed(1)
 N <- 1000
@@ -85,7 +86,7 @@ Y <- X \%*\% true_beta + rnorm(N, 0, 1)
 res <- colocboost(X = X, Y = Y, output_level = 2)
 # Get the trait-specifc effect summary
 get_ucos_summary(res)
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other colocboost_utilities: 

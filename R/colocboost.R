@@ -91,7 +91,10 @@
 #' @param check_null The cut off value for change conditional objective function. Default is 0.1.
 #' @param check_null_method The metric to check the null sets. Default is "profile"
 #' @param check_null_max The smallest value of change of profile loglikelihood for each outcome in CoS.
-#' @param check_null_max_ucos The smallest value of change of profile loglikelihood for each outcome in uCoS.
+#' @param check_null_max_ucos Absolute cutoff for native uCoS and normalization scale for uCoS NPC (default: \code{0.015}).
+#'   When all outcomes use summary statistics without an LD reference, this argument is ignored.
+#'   Native uCoS and uCoS converted from CoS use the surviving outcome's regional Bonferroni
+#'   screen and a fixed reference sample size of 1,000 for NPC, without changing the fit.
 #' @param weaker_effect If \code{weaker_effect = TRUE}, consider the weaker single effect due to coupling effects
 #' @param LD_free When \code{LD_free = FALSE}, objective function doesn't include LD information.
 #' @param use_entropy A logic variable to consider the heterogeneity of traits for a single-effect.
@@ -112,7 +115,7 @@
 #' \item{ucos_details}{A object with all information for trait-specific effects when \code{output_level = 2}.}
 #' \item{diagnositci_details}{A object with diagnostic details for ColocBoost model when \code{output_level = 3}.}
 #' 
-#' @examples
+#' @examplesIf requireNamespace("MASS", quietly = TRUE)
 #' # colocboost example
 #' set.seed(1)
 #' N <- 1000
@@ -146,7 +149,7 @@ colocboost <- function(X = NULL, Y = NULL, # individual data
                        dict_YX = NULL, # Y index for 1st column, X index for 2nd column
                        dict_sumstatLD = NULL, # sumstat index for 1st column, LD index for 2nd column
                        outcome_names = NULL, # the names of outcomes
-                       ###### - GWAS-xQTL verison
+                       ###### - GWAS-xQTL version
                        focal_outcome_idx = NULL,
                        focal_outcome_variables = TRUE,
                        overlap_variables = FALSE,
@@ -257,13 +260,10 @@ colocboost <- function(X = NULL, Y = NULL, # individual data
   jk_equiv_corr <- validated_data$jk_equiv_corr
   jk_equiv_loglik <- validated_data$jk_equiv_loglik
   func_simplex <- validated_data$func_simplex
-  cos_npc_cutoff <- validated_data$cos_npc_cutoff
-  npc_outcome_cutoff <- validated_data$npc_outcome_cutoff
-  if (M == 1){
-      cos_npc_cutoff <- 0
-      npc_outcome_cutoff <- 0
-  }
-  
+  # One round defaults to no NPC filtering, including when no LD forced M = 1.
+  cos_npc_cutoff <- if (M == 1 && missing(cos_npc_cutoff)) 0 else validated_data$cos_npc_cutoff
+  npc_outcome_cutoff <- if (M == 1 && missing(npc_outcome_cutoff)) 0 else validated_data$npc_outcome_cutoff
+
   # - initial colocboost object
   keep_variables <- c(keep_variable_individual, keep_variable_sumstat)
   overlapped_variables <- Reduce("intersect", keep_variables)
@@ -334,6 +334,14 @@ colocboost <- function(X = NULL, Y = NULL, # individual data
   )
 
   # --- post-processing of the colocboost updates
+  # Decide before splitting outcomes: a no-reference trait can also be part of a mixed fit.
+  if (is.null(yx_dict) && identical(ref_label, "No_ref")) {
+    cb_obj$cb_model_para$ucos_reference <- list(
+      tau = tau, dynamic_learning_rate = dynamic_learning_rate,
+      learning_rate_init = learning_rate_init, learning_rate_decay = learning_rate_decay
+    )
+    if (!missing(check_null_max_ucos)) message("Without LD, uCoS use the regional peak screen instead of check_null_max_ucos.")
+  }
   message("Performing inference on colocalization events.")
   cb_output <- colocboost_assemble(cb_obj,
     coverage = coverage,
@@ -512,14 +520,13 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
         df
       }
     })
-    keep_variable_individual <- lapply(X, colnames)
     if (!is.list(X) & !is.list(Y)) {
       warning("Error: Input X and Y must be the list containing genotype matrices and all phenotype vectors!")
       return(NULL)
     } else {
       if (length(X) == 1) {
         yx_dict <- rep(1, length(Y))
-      } else if (length(X) == length(Y)) {
+      } else if (length(X) == length(Y) && is.null(dict_YX)) {
         yx_dict <- 1:length(Y)
       } else {
         if (is.null(dict_YX)) {
@@ -545,46 +552,41 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
             warning("Error: You don't provide enough X matrices!")
             return(NULL)
           }
+          # Only mapped X blocks contribute variant lists before the summaries.
+          used <- sort(unique(yx_dict))
+          if (length(used) < length(X)) {
+            X <- X[used]
+            yx_dict <- match(yx_dict, used)
+          }
         }
       }
     }
-    # keep_variable_individual <- lapply(yx_dict, function(i) keep_variable_individual[[i]] )
     if (any(sapply(X, anyNA))) {
       warning("Error: Input X must not contain missing values.")
       return(NULL)
     }
-    if (any(sapply(Y, anyNA))) {
-      pos <- which(sapply(Y, anyNA))
-      if (length(pos) == 1) {
-        Y_miss <- Y[[pos]]
-        samples_kept <- which(!is.na(Y_miss))
-        Y[[pos]] <- as.matrix(Y_miss[samples_kept])
-        # - check if only y for x
-        x_dict <- yx_dict[pos]
-        X_miss <- X[[x_dict]]
-        X_miss <- X_miss[samples_kept, ]
-        if (sum(yx_dict == x_dict) != 1) {
-          x_dict <- max(yx_dict) + 1
-          yx_dict[x_dict] <- x_dict
-        }
-        X[[x_dict]] <- X_miss
-      } else {
-        for (i in pos) {
-          Y_miss <- Y[[i]]
-          samples_kept <- which(!is.na(Y_miss))
-          Y[[i]] <- as.matrix(Y_miss[samples_kept])
-          # - check if only y for x
-          x_dict <- yx_dict[i]
-          X_miss <- X[[x_dict]]
-          X_miss <- X_miss[samples_kept, ]
-          if (sum(yx_dict == x_dict) != 1) {
-            x_dict <- max(yx_dict) + 1
-            yx_dict[x_dict] <- x_dict
-          }
-          X[[x_dict]] <- X_miss
-        }
+    for (i in seq_along(Y)) {
+      x_dict <- yx_dict[i]
+      x_id <- rownames(X[[x_dict]])
+      y_id <- rownames(Y[[i]])
+      by_id <- !is.null(x_id) && !is.null(y_id)
+      same_size <- nrow(Y[[i]]) == nrow(X[[x_dict]])
+      # process_individual_data already matches complete, unequal-sized inputs by ID.
+      if (!anyNA(Y[[i]]) && (!same_size || !by_id || identical(x_id, y_id))) next
+
+      # A phenotype can be a reordered subset of the genotype samples.
+      if (!by_id && !same_size) {
+        stop("Please provide the sample index of X and Y, since they do not have the same samples!")
       }
+      x_rows <- if (by_id) match(y_id, x_id) else seq_len(nrow(Y[[i]]))
+      keep <- which(!is.na(Y[[i]]) & !is.na(x_rows))
+      if (!length(keep)) stop("No samples in Y match any samples in the corresponding X matrix!")
+      Y[[i]] <- Y[[i]][keep, , drop = FALSE]
+      # Only this outcome should use the subset of a shared genotype matrix.
+      if (sum(yx_dict == x_dict) > 1L) yx_dict[i] <- length(X) + 1L
+      X[[yx_dict[i]]] <- X[[x_dict]][x_rows[keep], , drop = FALSE]
     }
+    keep_variable_individual <- lapply(X, colnames)
   } else {
     yx_dict <- keep_variable_individual <- NULL
   }
@@ -604,7 +606,7 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       if (is.null(variables)) {
         variables <- paste0("variant_", 1:nrow(effect_est))
       } else {
-        # add - if duplciates occurs, only keep one
+        # add - if duplicates occur, only keep one
         if (anyDuplicated(variables)) {
           keep_idx <- !duplicated(variables)
           variables <- variables[keep_idx]
@@ -651,8 +653,8 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       })
       if (!all(variable.tmp)) {
         warning(
-          "sumstat do not contain variables names. Assigning default names as 'variant_1, ..., variant_P'. ",
-          "Recommend to provide variables names to the column named 'variant'."
+          "Some sumstat datasets do not contain variable names. Assigning default names as 'variant_1, ..., variant_P'. ",
+          "We recommend providing variable names in a column named 'variant'."
         )
         sumstat <- lapply(sumstat, function(xx) {
           if (!("variant" %in% colnames(xx))) {
@@ -663,24 +665,27 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       }
     }
     
-    # Remove NA for sumstat$variant columns - add on
-    sumstat <- lapply(seq_along(sumstat), function(i) {
+    # Omit missing Z scores per trait so alignment records them in variable_miss.
+    for (i in seq_along(sumstat)) {
       xx <- sumstat[[i]]
       if (anyNA(xx$variant)) {
         warning(paste("Removed variant with NA from sumstat", i))
-        xx = as.data.frame(xx[!is.na(xx$variant), , drop = FALSE])
+        xx <- xx[!is.na(xx$variant), , drop = FALSE]
       }
-      return(xx)
-    })
-    # Remove duplicates and report: if duplicate variant in summary statistics
-    sumstat <- lapply(seq_along(sumstat), function(i) {
-      xx <- sumstat[[i]]
+      if ("z" %in% names(xx) && anyNA(xx$z)) {
+        xx <- xx[!is.na(xx$z), , drop = FALSE]
+        if (nrow(xx) == 0L) {
+          warning("Summary statistic dataset ", i, " has no observed Z scores.")
+          return(NULL)
+        }
+        warning("Summary statistic dataset ", i, " contains NA values in z; omitting these variants for this outcome.")
+      }
       if (anyDuplicated(xx$variant)) {
         warning(paste("Removed duplicate variants from sumstat", i))
-        xx = as.data.frame(xx[!duplicated(xx$variant), , drop = FALSE])
+        xx <- xx[!duplicated(xx$variant), , drop = FALSE]
       }
-      return(xx)
-    })
+      sumstat[[i]] <- xx
+    }
     ############### Done! Check summary level data ###########################
     
     ############### Check input of LD or reference X_ref ###########################
@@ -711,8 +716,6 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       jk_equiv_corr_updated <- 0
       jk_equiv_loglik_updated <- 0.1
       func_simplex_updated <- "only_z2z"
-      cos_npc_cutoff_updated <- 0
-      npc_outcome_cutoff_updated <- 0
       ref_label <- "No_ref"
       
     } else {
@@ -728,6 +731,18 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
           warning("Error: Input LD must not contain missing values (NA).")
           return(NULL)
         }
+        for (i in seq_along(LD)) {
+          if (nrow(LD[[i]]) != ncol(LD[[i]])) {
+            warning("LD matrix ", i, " must be square.")
+            return(NULL)
+          }
+          ids <- colnames(LD[[i]])
+          if (is.null(rownames(LD[[i]]))) rownames(LD[[i]]) <- ids
+          if (!identical(unname(rownames(LD[[i]])), unname(ids)) || anyNA(ids) || anyDuplicated(ids)) {
+            warning("LD matrix ", i, " must have matching, unique row and column names.")
+            return(NULL)
+          }
+        }
         ref_list <- LD
         ref_label <- "LD"
         
@@ -741,7 +756,7 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
         get_needed_sumstat_variants <- function(ref_idx) {
           if (length(X_ref) == 1) {
             ss_idx <- seq_along(sumstat)
-          } else if (length(X_ref) == length(sumstat)) {
+          } else if (length(X_ref) == length(sumstat) && is.null(dict_sumstatLD)) {
             ss_idx <- ref_idx
           } else if (!is.null(dict_sumstatLD) && !is.null(dim(dict_sumstatLD))) {
             ss_idx <- unique(dict_sumstatLD[dict_sumstatLD[, 2] == ref_idx, 1])
@@ -788,7 +803,7 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       # -- Create sumstat - LD/X_ref mapping ===
       if (length(ref_list) == 1) {
         sumstatLD_dict <- rep(1, length(sumstat))
-      } else if (length(ref_list) == length(sumstat)) {
+      } else if (length(ref_list) == length(sumstat) && is.null(dict_sumstatLD)) {
         sumstatLD_dict <- seq_along(sumstat)
       } else {
         if (is.null(dict_sumstatLD)) {
@@ -818,21 +833,15 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       }
       
       # -- Filter variants for each sumstat
-      get_ref_variants <- function(ref_mat) colnames(ref_mat)
-      ref_ncol <- function(ref_mat) ncol(ref_mat)
       for (i in seq_along(sumstat)) {
-        # Get sumstat variants (adjust field name based on your data structure)
         sumstat_variants <- sumstat[[i]]$variant
         n_total <- length(sumstat_variants)
         # Get LD/X_ref variants
         ld_idx <- sumstatLD_dict[i]
-        current_ref <- ref_list[[ld_idx]]
-        ld_variants <- get_ref_variants(current_ref)
+        ld_variants <- colnames(ref_list[[ld_idx]])
         if (is.null(ld_variants)) {
-          if (ncol(current_ref) != n_total){
-            warning('Error: ', ref_label, ' matrix ', ld_idx, ' has no variant names. Please ensure all ', ref_label, ' matrices have variant names.')
-            return(NULL)
-          }
+          warning('Error: ', ref_label, ' matrix ', ld_idx, ' has no variant names. Please ensure all ', ref_label, ' matrices have variant names.')
+          return(NULL)
         }
         # Find common variants
         common_variants <- intersect(sumstat_variants, ld_variants)
@@ -846,7 +855,6 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
             warning('Error: Sumstat data ', i, ' is empty after filtering. Please check variant in sumstat data! Returning NULL!')
             return(NULL)
           }
-          # Filter all relevant fields - ADJUST THESE FIELD NAMES TO YOUR DATA
           sumstat[[i]] <- sumstat[[i]][keep_idx, , drop = FALSE]
         }
       }
@@ -858,7 +866,7 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
     
     # - checking sample size existency
     n_exist <- sapply(sumstat, function(ss) {
-      "n" %in% colnames(ss)
+      "n" %in% colnames(ss) && !all(is.na(ss$n))
     })
     if (!all(n_exist)) {
       # The sample size (n) is not provided, so use unadjusted z-scores.
@@ -898,15 +906,9 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       } else {
         z <- summstat_tmp[, "z"]
       }
-      if (anyNA(z)) {
-        warning(paste("summary statistic dataset", i.summstat, "contains NA values that are replaced with 0"))
-        z[is.na(z)] <- 0
-      }
       
       # - check N
-      if (!("n" %in% colVar)) {
-        z <- z
-      } else {
+      if (n_exist[i.summstat]) {
         n <- summstat_tmp[, "n"]
         n <- as.numeric(na.omit(n)) # add hoc
         if (!all(n > 1)) {

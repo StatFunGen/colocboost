@@ -148,8 +148,8 @@ at [Interpret ColocBoost Output](https://statfungen.github.io/colocboost/article
 There are three options available for plotting the results from disease prioritized colocalization, considering a focal trait:
 
 - `plot_focal_only = FALSE` (default), if `TRUE` will only plot CoS with focal trait and ignoring other CoS.
-- `plot_focal_cos_outcome_only = FALSE` (default) and **recommend** for visualization for disease prioritized colocalization.
-If `TRUE` will plot all CoS colocalized with at least on traits within CoS of focal traits.
+- `plot_focal_cos_outcome_only = FALSE` (default) and **recommended** for visualizing disease-prioritized colocalization.
+If `TRUE`, it will plot all CoS colocalized with at least one trait within a focal-trait CoS.
 
 ```{r focal-colocalization}
 # Create a mixed dataset
@@ -167,7 +167,7 @@ res <- colocboost(X = X, Y = Y,
 
 # Only plot CoS with focal trait
 colocboost_plot(res, plot_focal_only = TRUE)
-# Plot all CoS including at least one traits colocalized with focal trait
+# Plot all CoS including at least one trait colocalized with the focal trait
 colocboost_plot(res, plot_focal_cos_outcome_only = TRUE)
 ```
 
