@@ -302,7 +302,7 @@ test_that("X_ref works with dict_sumstatLD mapping for shared reference panel", 
     result <- colocboost(
       sumstat = test_data$sumstat,
       X_ref = list(test_data$X_ref),
-      dict_sumstatLD = matrix(c(1, 1, 2, 1), ncol = 2),
+      dict_sumstatLD = cbind(1:2, 1L),
       M = 10,
       output_level = 2
     )
@@ -310,6 +310,29 @@ test_that("X_ref works with dict_sumstatLD mapping for shared reference panel", 
   
   expect_s3_class(result, "colocboost")
   expect_equal(result$data_info$n_outcomes, 2)
+})
+
+
+test_that("dict_sumstatLD overrides positional matching before reference trimming", {
+  set.seed(42)
+  x <- matrix(rnorm(120 * 102), 120, dimnames = list(NULL, paste0("s", 1:102)))
+  ss <- lapply(101:102, function(i) {
+    data.frame(variant = colnames(x)[c(1:100, i)], z = c(rep(0, 100), 8), n = 500)
+  })
+  panels <- list(x[, -101], x[, -102])
+  dict <- cbind(1:2, 2:1)
+  ld <- lapply(panels, cor)
+  expect_identical(
+    colocboost(sumstat = ss, LD = ld, dict_sumstatLD = dict, M = 1),
+    colocboost(sumstat = ss, LD = rev(ld), M = 1)
+  )
+  for (n in c(80, 120)) {
+    ref <- lapply(panels, function(p) p[seq_len(n), ])
+    expect_identical(
+      colocboost(sumstat = ss, X_ref = ref, dict_sumstatLD = dict, M = 1),
+      colocboost(sumstat = ss, X_ref = rev(ref), M = 1)
+    )
+  }
 })
 
 

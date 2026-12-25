@@ -108,6 +108,37 @@ test_that("colocboost handles missing values in Y", {
   expect_s3_class(result, "colocboost")
 })
 
+test_that("explicit dict_YX overrides positional pairing for equal numbers of X and Y", {
+  x <- matrix(1:12, 6, dimnames = list(NULL, c("A", "B")))
+  X <- list(x, -x)
+  Y <- list(1:6, 6:1)
+
+  mapped <- colocboost_validate_input_data(X, Y, dict_YX = cbind(1:2, 2:1))
+  expect_equal(mapped$yx_dict, 2:1)
+  expect_equal(colocboost_validate_input_data(X, Y)$yx_dict, 1:2)
+
+  shared <- colocboost_validate_input_data(X, Y, dict_YX = cbind(1:2, 2L))
+  expect_equal(shared, colocboost_validate_input_data(X[2], Y))
+})
+
+test_that("unused X blocks do not change mixed individual and summary results", {
+  set.seed(42)
+  ref <- matrix(rnorm(120 * 101), 120, dimnames = list(NULL, paste0("s", 1:101)))
+  x <- ref[1:60, 1:100]
+  unused <- cbind(x, extra = 1:60)
+  y <- list(rnorm(60), rnorm(60))
+  ss <- data.frame(variant = colnames(ref), z = c(rep(0, 100), 8), n = 500)
+
+  for (n in c(80, 120)) {
+    fit <- function(X, dict = NULL) {
+      colocboost(X, y, sumstat = ss, X_ref = ref[seq_len(n), ], dict_YX = dict, M = 1)
+    }
+    expected <- fit(list(-x, x))
+    expect_identical(fit(list(x, unused, -x), cbind(1:2, c(3, 1))), expected)
+    expect_identical(fit(list(x, -x, unused), cbind(1:2, 2:1)), expected)
+  }
+})
+
 test_that("shared X keeps the observed samples of each outcome with missing Y", {
   x <- matrix(1:12, 6, dimnames = list(letters[1:6], c("A", "B")))
   y <- cbind(x, C = 1:6)
@@ -199,7 +230,6 @@ test_that("colocboost handles different variant sets", {
     result <- colocboost(
       X = test_data$X, 
       Y = test_data$Y,
-      dict_YX = dict_YX,
       M = 5  # Small number of iterations for testing
     )
   })

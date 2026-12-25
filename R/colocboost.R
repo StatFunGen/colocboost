@@ -526,7 +526,7 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
     } else {
       if (length(X) == 1) {
         yx_dict <- rep(1, length(Y))
-      } else if (length(X) == length(Y)) {
+      } else if (length(X) == length(Y) && is.null(dict_YX)) {
         yx_dict <- 1:length(Y)
       } else {
         if (is.null(dict_YX)) {
@@ -551,6 +551,12 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
           if (max(yx_dict) > length(X)) {
             warning("Error: You don't provide enough X matrices!")
             return(NULL)
+          }
+          # Only mapped X blocks contribute variant lists before the summaries.
+          used <- sort(unique(yx_dict))
+          if (length(used) < length(X)) {
+            X <- X[used]
+            yx_dict <- match(yx_dict, used)
           }
         }
       }
@@ -750,7 +756,7 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
         get_needed_sumstat_variants <- function(ref_idx) {
           if (length(X_ref) == 1) {
             ss_idx <- seq_along(sumstat)
-          } else if (length(X_ref) == length(sumstat)) {
+          } else if (length(X_ref) == length(sumstat) && is.null(dict_sumstatLD)) {
             ss_idx <- ref_idx
           } else if (!is.null(dict_sumstatLD) && !is.null(dim(dict_sumstatLD))) {
             ss_idx <- unique(dict_sumstatLD[dict_sumstatLD[, 2] == ref_idx, 1])
@@ -797,7 +803,7 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       # -- Create sumstat - LD/X_ref mapping ===
       if (length(ref_list) == 1) {
         sumstatLD_dict <- rep(1, length(sumstat))
-      } else if (length(ref_list) == length(sumstat)) {
+      } else if (length(ref_list) == length(sumstat) && is.null(dict_sumstatLD)) {
         sumstatLD_dict <- seq_along(sumstat)
       } else {
         if (is.null(dict_sumstatLD)) {
