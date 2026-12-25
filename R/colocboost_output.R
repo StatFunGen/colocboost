@@ -425,7 +425,16 @@ get_robust_colocalization <- function(cb_output,
 
   # remove CoS only with one trait
   n_outcome <- sapply(cos_details$cos_outcomes$outcome_index, length)
-  single <- which(n_outcome == 1)
+  all_single <- single <- which(n_outcome == 1)
+  ref <- cos_details$ucos_reference
+  if (!is.null(ref)) {
+    # A converted uCoS must pass on the remaining trait alone.
+    single <- single[vapply(single, function(ss) {
+      j <- cos_details$cos_outcomes$outcome_index[[ss]]
+      passes_no_ld_peak(cb_output$data_info$z[[j]], cos_re_idx[[ss]],
+                        cos_details$ser_missing[[j]], cb_output$data_info$n_outcomes)
+    }, logical(1))]
+  }
   if (length(single)!=0){
     # A cached single-trait score is valid only for the variant set used at fit time.
     ucos_outcomes_npc <- vector("list", length(single))
@@ -449,7 +458,12 @@ get_robust_colocalization <- function(cb_output,
           cos_details$cos_purity[[stat]][ss, ss] <- if (length(idx) == 1L) 1 else value
         }
       }
-      if (!is.null(ev$ucos_set) && !same_set) {
+      if (!is.null(ref) && !same_set) {
+        j <- ev$outcomes_index
+        ev$relative_logLR <- ucos_reference_ratio(cb_output$data_info$z[[j]], idx,
+                                                 cos_details$ser_missing[[j]], ref)
+        ev$npc_outcome <- 1 - exp(-2 * ev$relative_logLR)
+      } else if (!is.null(ev$ucos_set) && !same_set) {
         ev$relative_logLR <- ev$npc_outcome <- NA_real_
       }
       ucos_outcomes_npc[[k]] <- ev[, c("outcome", "outcomes_index", "relative_logLR", "npc_outcome"), drop = FALSE]
@@ -462,7 +476,7 @@ get_robust_colocalization <- function(cb_output,
     }
     rownames(ucos_outcomes_npc) <- names(cos_details$cos$cos_index[single])
     
-    if (length(single) == length(n_outcome)){
+    if (length(all_single) == length(n_outcome)){
       # - all remaining the single outcome
       cos_ucos_purity = list(
         "min_abs_cor" = NULL,
@@ -472,9 +486,9 @@ get_robust_colocalization <- function(cb_output,
     } else {
       # - partial remaining the single outcome
       cos_ucos_purity = list(
-        "min_abs_cor" = as.matrix(cos_details$cos_purity$min_abs_cor)[-single, single, drop = FALSE],
-        "median_abs_cor" = as.matrix(cos_details$cos_purity$median_abs_cor)[-single, single, drop = FALSE],
-        "max_abs_cor" = as.matrix(cos_details$cos_purity$max_abs_cor)[-single, single, drop = FALSE]
+        "min_abs_cor" = as.matrix(cos_details$cos_purity$min_abs_cor)[-all_single, single, drop = FALSE],
+        "median_abs_cor" = as.matrix(cos_details$cos_purity$median_abs_cor)[-all_single, single, drop = FALSE],
+        "max_abs_cor" = as.matrix(cos_details$cos_purity$max_abs_cor)[-all_single, single, drop = FALSE]
       )
     }
     
@@ -500,7 +514,7 @@ get_robust_colocalization <- function(cb_output,
       "cos_ucos_purity" = cos_ucos_purity,
       "ucos_outcomes_npc" = ucos_outcomes_npc
     )
-    cb_output <- remove_cos(cb_output, remove_idx = single)
+    cb_output <- remove_cos(cb_output, remove_idx = all_single)
     # merge ucos_from_cos into ucos_details if applicable
     message("There are ", length(single), " uCoS generated after filtering the robust colocalization.")
     if (is.null(cb_output$ucos_details)) {
@@ -508,6 +522,8 @@ get_robust_colocalization <- function(cb_output,
     } else {
       cb_output$ucos_details <- merge_ucos_details(cb_output$ucos_details, ucos_from_cos)
     }
+  } else if (length(all_single)) {
+    cb_output <- remove_cos(cb_output, remove_idx = all_single)
   }
     
   # remove CoS does not pass cos_npc_cutoff

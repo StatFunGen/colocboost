@@ -92,10 +92,9 @@
 #' @param check_null_method The metric to check the null sets. Default is "profile"
 #' @param check_null_max The smallest value of change of profile loglikelihood for each outcome in CoS.
 #' @param check_null_max_ucos Absolute cutoff for native uCoS and normalization scale for uCoS NPC (default: \code{0.015}).
-#'   When all outcomes use summary statistics without an LD reference, omitting this argument
-#'   skips the absolute cutoff for outcomes with known sample size \code{n} and uses
-#'   \code{0.015 * sqrt(1000 / (n - 1))} to normalize NPC for both native uCoS and uCoS converted from CoS.
-#'   If \code{n} is missing or a value is supplied explicitly (even \code{0.015}), the cutoff and scale remain fixed.
+#'   When all outcomes use summary statistics without an LD reference, this argument is ignored.
+#'   Native uCoS and uCoS converted from CoS use the surviving outcome's regional Bonferroni
+#'   screen and a fixed reference sample size of 1,000 for NPC, without changing the fit.
 #' @param weaker_effect If \code{weaker_effect = TRUE}, consider the weaker single effect due to coupling effects
 #' @param LD_free When \code{LD_free = FALSE}, objective function doesn't include LD information.
 #' @param use_entropy A logic variable to consider the heterogeneity of traits for a single-effect.
@@ -336,8 +335,12 @@ colocboost <- function(X = NULL, Y = NULL, # individual data
 
   # --- post-processing of the colocboost updates
   # Decide before splitting outcomes: a no-reference trait can also be part of a mixed fit.
-  if (missing(check_null_max_ucos) && is.null(yx_dict) && identical(ref_label, "No_ref")) {
-    cb_obj$cb_model_para$skip_ucos_abs_cutoff <- TRUE
+  if (is.null(yx_dict) && identical(ref_label, "No_ref")) {
+    cb_obj$cb_model_para$ucos_reference <- list(
+      tau = tau, dynamic_learning_rate = dynamic_learning_rate,
+      learning_rate_init = learning_rate_init, learning_rate_decay = learning_rate_decay
+    )
+    if (!missing(check_null_max_ucos)) message("Without LD, uCoS use the regional peak screen instead of check_null_max_ucos.")
   }
   message("Performing inference on colocalization events.")
   cb_output <- colocboost_assemble(cb_obj,
@@ -857,7 +860,7 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
     
     # - checking sample size existency
     n_exist <- sapply(sumstat, function(ss) {
-      "n" %in% colnames(ss)
+      "n" %in% colnames(ss) && !all(is.na(ss$n))
     })
     if (!all(n_exist)) {
       # The sample size (n) is not provided, so use unadjusted z-scores.
@@ -899,7 +902,7 @@ colocboost_validate_input_data <- function(X = NULL, Y = NULL,
       }
       
       # - check N
-      if ("n" %in% colVar) {
+      if (n_exist[i.summstat]) {
         n <- summstat_tmp[, "n"]
         n <- as.numeric(na.omit(n)) # add hoc
         if (!all(n > 1)) {

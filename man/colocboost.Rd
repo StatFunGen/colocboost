@@ -200,10 +200,9 @@ to merge colocalized sets, which may resulting in a huge set.}
 \item{check_null_max}{The smallest value of change of profile loglikelihood for each outcome in CoS.}
 
 \item{check_null_max_ucos}{Absolute cutoff for native uCoS and normalization scale for uCoS NPC (default: \code{0.015}).
-When all outcomes use summary statistics without an LD reference, omitting this argument
-skips the absolute cutoff for outcomes with known sample size \code{n} and uses
-\code{0.015 * sqrt(1000 / (n - 1))} to normalize NPC for both native uCoS and uCoS converted from CoS.
-If \code{n} is missing or a value is supplied explicitly (even \code{0.015}), the cutoff and scale remain fixed.}
+When all outcomes use summary statistics without an LD reference, this argument is ignored.
+Native uCoS and uCoS converted from CoS use the surviving outcome's regional Bonferroni
+screen and a fixed reference sample size of 1,000 for NPC, without changing the fit.}
 
 \item{weaker_effect}{If \code{weaker_effect = TRUE}, consider the weaker single effect due to coupling effects}
 

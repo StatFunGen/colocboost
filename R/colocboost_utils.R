@@ -815,6 +815,7 @@ get_cos_details <- function(cb_obj, coloc_out, data_info = NULL) {
     # A missing variant and an observed Z of zero look identical in data_info.
     if (all(vapply(cb_obj$cb_data$data, function(d) identical(d$ref_label, "No_ref"), logical(1)))) {
       coloc_results$ser_missing <- missing_by_trait
+      coloc_results$ucos_reference <- cb_obj$cb_model_para$ucos_reference
     }
     cos_missing_variables <- Map(function(variants, traits) {
       missing <- unlist(missing_by_trait[traits], use.names = FALSE)
@@ -892,7 +893,7 @@ get_model_info <- function(cb_obj, outcome_names = NULL) {
 get_full_output <- function(cb_obj, past_out = NULL, variables = NULL, cb_output = NULL, weaker_ucos = FALSE) {
   cb_model <- cb_obj$cb_model
   cb_model_para <- cb_obj$cb_model_para
-  cb_model_para$skip_ucos_abs_cutoff <- NULL
+  cb_model_para$ucos_reference <- NULL
 
   ## - obtain the order of variables based on the variables names if it has position information
   if (is.null(variables)) {
@@ -951,27 +952,15 @@ get_full_output <- function(cb_obj, past_out = NULL, variables = NULL, cb_output
       names(specific_cs_variableidx) <- names(specific_cs_variablenames) <- specific_cs_names
       specific_css <- list("ucos_index" = specific_cs_variableidx, "ucos_variables" = specific_cs_variablenames)
 
-      # - specific set cs_change 
-      cs_change <- out_ucos$change_obj_each
-      rownames(cs_change) <- specific_cs_names
-      colnames(cs_change) <- analysis_outcome
-      index_change <- as.data.frame(which(cs_change != 0, arr.ind = TRUE))
-      change_outcomes <- analysis_outcome[index_change$col]
-      change_values <- diag(as.matrix(cs_change[index_change$row, index_change$col]))
-      cs_change <- data.frame("ucos_outcome" = change_outcomes, "ucos_delta" = change_values)
-
-      # - filter weak ucos
-      check_null_max_ucos <- sapply(cb_model, function(cb) cb$check_null_max_ucos)
-      remove_weak <- sapply(1:nrow(cs_change), function(ic) {
-        outcome_tmp <- cs_change$ucos_outcome[ic]
-        delta_tmp <- cs_change$ucos_delta[ic]
-        if (isTRUE(cb_obj$cb_model_para$skip_ucos_abs_cutoff) &&
-            !is.null(cb_obj$cb_data$data[[index_change$col[ic]]]$N)) return(delta_tmp > 0)
-        pp <- which(cb_obj$cb_model_para$outcome_names == outcome_tmp)
-        check_tmp <- check_null_max_ucos[pp]
-        delta_tmp >= check_tmp
-      })
-      keep_ucos <- which(remove_weak)
+      # Pure no-LD candidates have already passed the regional screen.
+      keep_ucos <- seq_along(specific_outcome_index)
+      if (is.null(cb_obj$cb_model_para$ucos_reference)) {
+        cs_change <- out_ucos$change_obj_each
+        index_change <- as.data.frame(which(cs_change != 0, arr.ind = TRUE))
+        change_values <- diag(as.matrix(cs_change[index_change$row, index_change$col]))
+        check_null_max_ucos <- sapply(cb_model, function(cb) cb$check_null_max_ucos)
+        keep_ucos <- which(change_values >= check_null_max_ucos[index_change$col])
+      }
       if (length(keep_ucos) == 0) {
         specific_results <- NULL
       } else {
@@ -979,7 +968,6 @@ get_full_output <- function(cb_obj, past_out = NULL, variables = NULL, cb_output
         specific_outcomes$outcome_name <- specific_outcomes$outcome_name[keep_ucos]
         specific_css$ucos_index <- specific_css$ucos_index[keep_ucos]
         specific_css$ucos_variables <- specific_css$ucos_variables[keep_ucos]
-        cs_change <- cs_change[keep_ucos, , drop = FALSE]
         out_ucos$avW_ucos_each <- out_ucos$avW_ucos_each[, keep_ucos, drop = FALSE]
         specific_cs_names <- specific_cs_names[keep_ucos]
         out_ucos$purity_each <- out_ucos$purity_each[keep_ucos, , drop = FALSE]

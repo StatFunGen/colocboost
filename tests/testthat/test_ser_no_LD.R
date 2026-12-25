@@ -110,11 +110,12 @@ test_that("a CoS reduced to one outcome is scored like a native uCoS (one varian
   }
 })
 
-test_that("a converted no-LD uCoS uses the surviving outcome's sample size", {
+test_that("a converted no-LD uCoS uses the surviving trait's reference scale", {
   ss <- list(A = ser_trait(8, n = 1e5), B = ser_trait(4.5), C = ser_trait(8, 80L))
   native <- ser_fit(ss[c("A", "C")], pvalue_cutoff = NULL)
   converted <- ser_filter(ser_fit(ss, pvalue_cutoff = NULL), pvalue_cutoff = 1e-8)
   expect_equal(ser_npc(converted, "A"), ser_npc(native, "A"), tolerance = 1e-10)
+  expect_equal(ser_npc(converted, "A"), ser_npc(ser_fit(list(A = ser_trait(8))), "A"))
   expect_true("A" %in% get_robust_ucos(converted, npc_outcome_cutoff = 0.2)$ucos_details$ucos_outcomes_npc$outcome)
 })
 
@@ -160,15 +161,18 @@ test_that("native and converted uCoS include all ties at the coverage boundary",
   expect_equal(exact$ucos_details$ucos$ucos_index[[1]], 10L)
 })
 
-test_that("changed settings invalidate cached evidence only if the reported set changes", {
+test_that("a converted no-LD uCoS scores its final set without renormalizing its weights", {
   ss <- list(A = ser_trait(c(10, 9.95), c(10L, 80L)), B = ser_trait(5, 10L), C = ser_trait(8, 50L))
   fit <- ser_fit(ss, pvalue_cutoff = NULL)
-  expect_warning(x <- suppressMessages(get_robust_colocalization(fit, pvalue_cutoff = 1e-8, coverage = 0.5)), "Without LD")
-  expect_true(all(is.na(ser_npc(x, "A"))))
+  expect_no_warning(x <- ser_filter(fit, pvalue_cutoff = 1e-8, coverage = 0.5))
+  native <- ser_fit(ss[c("A", "C")], coverage = 0.5)
+  expect_equal(ser_npc(x, "A"), ser_npc(native, "A"))
+  expect_equal(x$ucos_details$ucos$ucos_index[["cos1:y1"]], 10L)
   unchanged <- ser_filter(fit, pvalue_cutoff = 1e-8, coverage = 0.99)
   expect_equal(ser_npc(unchanged, "A"), ser_npc(ser_filter(fit, pvalue_cutoff = 1e-8), "A"))
   kept <- suppressMessages(get_robust_ucos(x, npc_outcome_cutoff = 0))$ucos_details$ucos_outcomes_npc$outcome
-  expect_false("A" %in% kept)
+  expect_true("A" %in% kept)
+  expect_lt(ser_npc(x, "A")["npc_outcome"], ser_npc(unchanged, "A")["npc_outcome"])
 })
 
 test_that("a reduced CoS keeps its own evidence after an earlier CoS was removed", {
@@ -205,21 +209,22 @@ test_that("no-LD uCoS use the original outcome count and each outcome's observed
   expect_setequal(pair(-3.8)$ucos_details$ucos_outcomes_npc$outcome, c("A", "B"))
 })
 
-test_that("native no-LD uCoS scale by each outcome's N and respect explicit cutoffs", {
+test_that("native no-LD uCoS use a fixed scale and respect explicit NPC cutoffs", {
   ss <- list(A = ser_trait(8, n = 1e6))
   single <- ser_fit(ss)
   expect_equal(single$ucos_details$ucos$ucos_variables[[1]], "rs10")
-  change <- 2 * 0.01 * 8 / sqrt(1e6 - 2 + 8^2) - 0.01^2
-  ratio <- change / (0.015 * sqrt(1000 / (1e6 - 1)))
+  b <- 0.01 * exp(31.5) / (exp(31.5) + 99)
+  ratio <- b * (16 / sqrt(998 + 8^2) - b) / (0.015 * sqrt(1000 / 999))
   expect_equal(ser_npc(single, "A"), c(relative_logLR = ratio, npc_outcome = 1 - exp(-2 * ratio)))
-  expect_null(ser_fit(ss, check_null_max_ucos = 0.015)$ucos_details)
+  expect_equal(ser_npc(ser_fit(ss, check_null_max_ucos = 0.015), "A"), ser_npc(single, "A"))
+  expect_equal(ser_npc(ser_fit(list(A = ser_trait(8, n = 3e6))), "A"), ser_npc(single, "A"))
 
   ss$B <- ser_trait(9, 80L, n = 1e6)
   pair <- ser_fit(ss)
   expect_setequal(pair$ucos_details$ucos_outcomes_npc$outcome, c("A", "B"))
   expect_equal(ser_npc(pair, "A"), ser_npc(single, "A"))
-  expect_null(ser_fit(ss, check_null_max_ucos = 0.015)$ucos_details)
-  expect_equal(ser_fit(ss, npc_outcome_cutoff = 0.25)$ucos_details$ucos_outcomes_npc$outcome, "B")
+  expect_equal(ser_fit(ss, check_null_max_ucos = 1)$ucos_details, pair$ucos_details)
+  expect_equal(ser_fit(ss, npc_outcome_cutoff = 0.5)$ucos_details$ucos_outcomes_npc$outcome, "B")
 
   ss$B$n <- 1001
   pair <- ser_fit(ss)
@@ -227,29 +232,86 @@ test_that("native no-LD uCoS scale by each outcome's N and respect explicit cuto
   expect_equal(ser_npc(pair, "B"), ser_npc(ser_fit(ss["B"], check_null_max_ucos = 0.015), "B"))
 })
 
-test_that("explicit uCoS scales and LD-backed scores are unchanged", {
+test_that("only no-LD uCoS ignore the profile cutoff when scoring", {
   ss <- list(A = ser_trait(8, n = 1e4))
   explicit <- ser_fit(ss, check_null_max_ucos = 0.015)
-  expect_equal(unname(ser_npc(explicit, "A")["npc_outcome"]), 0.18073012)
+  expect_equal(ser_npc(explicit, "A"), ser_npc(ser_fit(ss), "A"))
   ld <- diag(100)
   dimnames(ld) <- list(ss$A$variant, ss$A$variant)
   backed <- colocboost(sumstat = ss, LD = list(ld), outcome_names = "A", M = 1, output_level = 3)
   expect_equal(unname(ser_npc(backed, "A")["relative_logLR"]), 9.96608959)
 })
 
-test_that("no-LD uCoS keep the absolute cutoff only for outcomes missing N by default", {
+test_that("no-LD uCoS use the same reference with or without sample size", {
   ss <- list(A = ser_trait(c(8, 7), c(10L, 11L)))
+  observed <- ser_fit(ss)
   ss$A$n <- NULL
   expect_warning(unknown <- ser_fit(ss), "sample size")
-  expect_null(unknown$ucos_details)
+  expect_equal(ser_npc(unknown, "A"), ser_npc(observed, "A"))
 
   ss$B <- ser_trait(8, 80L, n = 1e6)
   known <- ser_fit(ss["B"])
   for (pair in list(ss, rev(ss))) {
     expect_warning(fit <- ser_fit(pair), "sample size")
-    expect_equal(fit$ucos_details$ucos_outcomes_npc$outcome, "B")
+    expect_setequal(fit$ucos_details$ucos_outcomes_npc$outcome, c("A", "B"))
+    expect_equal(ser_npc(fit, "A"), ser_npc(observed, "A"))
     expect_equal(ser_npc(fit, "B"), ser_npc(known, "B"))
   }
+})
+
+test_that("converted no-LD uCoS require their own peak across all original traits", {
+  x <- ser_fit(list(A = ser_trait(8), B = ser_trait(3.6)), pvalue_cutoff = NULL)
+  expect_equal(nrow(x$cos_summary), 1L)
+  # Keep only B. Its peak passes for 100 tests, not 200.
+  x$cos_details$cos_outcomes_npc[[1]]["A", "npc_outcome"] <- 0
+  y <- ser_filter(x, npc_outcome_cutoff = 0.2)
+  expect_null(y$cos_details)
+  expect_null(y$ucos_details)
+})
+
+test_that("screening simultaneous conversions preserves the surviving event indices", {
+  ss <- list(A = ser_trait(8), B = ser_trait(3.8), C = ser_trait(9, 40), D = ser_trait(5, 40),
+             E = ser_trait(9, 60), F = ser_trait(8, 60), G = ser_trait(9, 90))
+  fit <- ser_fit(ss, pvalue_cutoff = NULL)
+  # B fails its own peak, C passes, E/F stay shared, G was already a uCoS.
+  fit$cos_details$cos_outcomes_npc[[1]]["A", "npc_outcome"] <- 0
+  fit$cos_details$cos_outcomes_npc[[2]]["D", "npc_outcome"] <- 0
+  x <- ser_filter(fit)
+  expect_equal(x$cos_summary$colocalized_outcomes, "E; F")
+  expect_equal(x$ucos_details$ucos_outcomes_npc$outcome, c("G", "C"))
+  for (m in x$ucos_details$cos_ucos_purity) {
+    expect_identical(rownames(m), names(x$cos_details$cos$cos_index))
+    expect_identical(colnames(m), names(x$ucos_details$ucos$ucos_index))
+  }
+})
+
+test_that("the reference denominator includes observed zeros but not missing sites", {
+  ref <- list(learning_rate_init = 0.01, dynamic_learning_rate = FALSE)
+  b <- 0.01 * plogis(1.5)
+  ratio <- b * (4 / sqrt(1002) - b) / (0.015 * sqrt(1000 / 999))
+  expect_equal(ucos_reference_ratio(c(2, 0, NA), 1L, 3L, ref), ratio)
+  expect_equal(ucos_reference_ratio(c(2, 0, NA), 3L, 3L, ref), 0)
+})
+
+test_that("no-LD uCoS reuse the reference step after conversion, even with missing sites", {
+  ss <- list(A = ser_trait(-20, n = 1e6), B = ser_trait(-4.5), C = ser_trait(8, 80L, p = 120L))
+  for (dynamic in c(TRUE, FALSE)) {
+    fit <- function(s) ser_fit(s, pvalue_cutoff = NULL, dynamic_learning_rate = dynamic,
+                               learning_rate_init = 0.02, learning_rate_decay = 3)
+    step <- if (dynamic) 0.125 else 0.02
+    ratio <- step * (40 / sqrt(1398) - step) / (0.015 * sqrt(1000 / 999))
+    expected <- c(relative_logLR = ratio, npc_outcome = 1 - exp(-2 * ratio))
+    expect_equal(ser_npc(fit(ss[c("A", "C")]), "A"), expected)
+    expect_equal(ser_npc(ser_filter(fit(ss), pvalue_cutoff = 1e-8), "A"), expected)
+  }
+})
+
+test_that("missing N does not bypass the original no-LD CoS screen", {
+  a <- ser_trait(8)
+  a$n <- NULL
+  expect_warning(fit <- ser_fit(list(A = a, B = a)), "sample size")
+  expect_null(fit$cos_summary)
+  expect_null(fit$ucos_details)
 })
 
 test_that("no-LD uCoS still require the regional peak and default marginal P", {

@@ -266,6 +266,12 @@ get_cs_profile <- function(cs_beta, ref, trait) {
   trait$YtY / scale - 2 * sum(cs_beta * (xty / scale)) + quadratic
 }
 
+# Regional test over observed variants and all original input outcomes.
+passes_no_ld_peak <- function(z, set, miss, L) {
+  s <- setdiff(set, miss)
+  length(s) > 0 && 2 * (length(z) - length(miss)) * stats::pnorm(-max(abs(z[s]))) <= 0.05 / L
+}
+
 #' Function to remove the spurious signals
 #' @importFrom utils head tail
 #' @keywords cb_post_inference
@@ -354,6 +360,13 @@ check_null_post <- function(cb_obj,
   cb_data <- cb_obj$cb_data
   cs_change <- check_cs_change <- matrix(0, nrow = length(coloc_sets_temp), ncol = cb_obj$cb_model_para$L)
   colnames(cs_change) <- colnames(check_cs_change) <- paste0("change_obj_", 1:cb_obj$cb_model_para$L)
+  if (cb_obj$cb_model_para$L == 1L && !is.null(cb_obj$cb_model_para$ucos_reference)) {
+    # Native no-LD uCoS have no objective or profile gate.
+    pass <- vapply(coloc_sets_temp, passes_no_ld_peak, logical(1),
+                   z = cb_obj$cb_model[[1]]$z_univariate, miss = cb_data$data[[1]]$variable_miss,
+                   L = cb_obj$cb_model_para$L_input)
+    return(list(cs_change = as.data.frame(cs_change), is_non_null = which(pass)))
+  }
   max_change <- matrix(0, nrow = length(coloc_sets_temp), ncol = cb_obj$cb_model_para$L)
   for (i in 1:length(coloc_sets_temp)) {
     cs_variants <- as.numeric(unlist(coloc_sets_temp[[i]]))
@@ -411,7 +424,6 @@ check_null_post <- function(cb_obj,
     check_cs_change <- cs_change
     if (cb_obj$cb_model_para$L == 1){
       check_null_max_tmp <- cb_obj$cb_model[[j]]$check_null_max_ucos
-      if (isTRUE(cb_obj$cb_model_para$skip_ucos_abs_cutoff) && !is.null(cb_data$data[[j]]$N)) check_null_max_tmp <- 0
     } else {
       check_null_max_tmp <- cb_obj$cb_model[[j]]$check_null_max
     }
@@ -439,8 +451,7 @@ check_null_post <- function(cb_obj,
       any(vapply(coloc_outcomes, function(j) {
         z <- cb_obj$cb_model[[j]]$z_univariate
         miss <- cb_data$data[[j]]$variable_miss
-        s <- setdiff(cs_variants, miss)
-        length(s) > 0 && 2 * (length(z) - length(miss)) * stats::pnorm(-max(abs(z[s]))) <= 0.05 / L_all
+        passes_no_ld_peak(z, cs_variants, miss, L_all)
       }, logical(1)))
     }, logical(1))
     is_non_null <- is_non_null[regional_pass]
@@ -646,19 +657,40 @@ get_cos_evidence <- function(cb_obj, coloc_out, data_info) {
 
 
 
+# Evaluate the one-step deletion gain at N = 1000, not at the fitted sample size.
+ucos_reference_ratio <- function(z, set, miss, para) {
+  n0 <- 1000
+  set <- setdiff(set, miss)
+  if (!length(set)) return(0)
+  z[miss] <- 0
+  r <- get_beta(z, n0)
+  w <- boost_KL_delta(z, NULL, func_simplex = "only_z2z", ref_label = "No_ref")
+  step <- para$learning_rate_init
+  if (para$dynamic_learning_rate &&
+      para$tau * matrixStats::logSumExp(abs(r) / para$tau + log(w)) > 0.5) {
+    step <- max(step, 0.5 / (1 + para$learning_rate_decay))
+  }
+  # Normalize across observed variants, not just those in the final set.
+  w[miss] <- 0
+  beta <- step * w[set] / sum(w) * sign(r[set])
+  gain <- sum(beta * (2 * r[set] - beta))
+  max(0, gain) / (0.015 * sqrt(n0 / (n0 - 1)))
+}
+
 #' Function to get the evidence of trait-specific ucos
 #' @keywords cb_post_inference
 #' @noRd
 get_ucos_evidence <- function(cb_obj, ucoloc_info) {
-  scale_n <- isTRUE(cb_obj$cb_model_para$skip_ucos_abs_cutoff)
-  check_null_max_ucos <- sapply(cb_obj$cb_model, function(cb) cb$check_null_max_ucos)
+  ref <- cb_obj$cb_model_para$ucos_reference
   normalization_evidence <- lapply(seq_along(ucoloc_info$ucos), function(i) {
     idx <- ucoloc_info$outcome[[i]]
-    change <- get_outcome_profile_change(idx, ucoloc_info$ucos[[i]], cb_obj, "uCoS")
-    denom <- check_null_max_ucos[idx]
-    n <- cb_obj$cb_data$data[[idx]]$N
-    if (scale_n && !is.null(n)) denom <- denom * sqrt(1000 / (n - 1))
-    ratio <- change / denom
+    set <- ucoloc_info$ucos[[i]]
+    if (!is.null(ref)) {
+      ratio <- ucos_reference_ratio(cb_obj$cb_model[[idx]]$z_univariate, set,
+                                    cb_obj$cb_data$data[[idx]]$variable_miss, ref)
+    } else {
+      ratio <- get_outcome_profile_change(idx, set, cb_obj, "uCoS") / cb_obj$cb_model[[idx]]$check_null_max_ucos
+    }
     data.frame(outcome = ucoloc_info$outcome_name[[i]], outcomes_index = idx,
                relative_logLR = ratio, npc_outcome = 1 - exp(-2 * ratio))
   })

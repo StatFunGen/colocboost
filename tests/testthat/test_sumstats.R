@@ -303,6 +303,21 @@ test_that("colocboost handles missing sample size correctly", {
   expect_s3_class(result, "colocboost")
 })
 
+test_that("an all-NA n column is treated as omitted for that outcome only", {
+  a <- b <- make_validation_sumstat(100)
+  a$z[10] <- b$z[80] <- 8
+  a$n <- NA_real_
+  b$n <- c(900, 1100, rep(NA_real_, 98))
+  for (ld in list(NULL, make_validation_ld(100))) {
+    fit <- function(x, y) colocboost(sumstat = list(x, y), LD = ld, M = 1, output_level = 2)
+    warnings <- capture_warnings(actual <- fit(a, b))
+    expected_warnings <- capture_warnings(expected <- fit(a[c("z", "variant")], transform(b, n = 1000)))
+    expect_true(any(grepl("Outcome 1 in sumstat", warnings)))
+    expect_identical(warnings, expected_warnings)
+    expect_identical(actual, expected)
+  }
+})
+
 # Test 8: Handling of NA variants
 test_that("colocboost removes NA variants correctly", {
   sumstat_with_na <- test_sumstat_data$sumstat
@@ -625,7 +640,7 @@ test_that("one round respects explicit NPC cutoffs with and without LD", {
       b <- a
       b$z[c(10, 80)] <- c(0, 8)
       expect_length(fit(list(a, b), output_level = 2, cos_npc_cutoff = 0.999)$ucos_details$ucos_outcomes_npc$npc_outcome, 2)
-      # Both native uCoS score about 0.418 after sample-size scaling.
+      # Both native uCoS score about 0.473 at the fixed reference size.
       expect_length(fit(list(a, b), output_level = 2, npc_outcome_cutoff = 0.2)$ucos_details$ucos_outcomes_npc$npc_outcome, 2)
       expect_null(fit(list(a, b), output_level = 2, npc_outcome_cutoff = 0.5)$ucos_details$ucos_outcomes_npc)
     }
