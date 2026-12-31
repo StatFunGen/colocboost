@@ -40,6 +40,7 @@ can also calculate and filter CoS based on purity statistics, ensuring that vari
 each CoS are sufficiently correlated.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -61,7 +62,7 @@ for (l in 1:L) {
 res <- colocboost(X = X, Y = Y)
 get_cos(res, coverage = 0.99, X = X)
 get_cos(res, coverage = 0.99, X = X, min_abs_corr = 0.95)
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other colocboost_utilities: 

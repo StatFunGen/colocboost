@@ -37,7 +37,7 @@ colocboost_workhorse <- function(cb_data,
                                  focal_outcome_idx = NULL,
                                  outcome_names = NULL) {
   if (!inherits(cb_data, "colocboost")) {
-    stop("Input must from colocboost function!")
+    stop("Input must be from the colocboost function!")
   }
 
   cb_model <- colocboost_init_model(cb_data,
@@ -96,7 +96,7 @@ colocboost_workhorse <- function(cb_data,
     }
     if (!is.null(focal_outcome_idx) & (M != 1)) {
       if (sum(cb_model_para$true_stop == focal_outcome_idx) != 0) {
-        warning(paste("Stop ColocBoost since the focal outcome", focal_outcome_idx, "do not have association signals."))
+        warning(paste("Stop ColocBoost since the focal outcome", focal_outcome_idx, "does not have association signals."))
         cb_model_para$update_y <- 0
       }
     }
@@ -160,7 +160,6 @@ colocboost_workhorse <- function(cb_data,
             M_i <- length(cb_model[[i]]$profile_loglike_each)
             stop1 <- abs(cb_model[[i]]$profile_loglike_each[M_i] - cb_model[[i]]$profile_loglike_each[M_i - 1]) /
               cb_model[[i]]$profile_loglike_each[M_i - 1] < cb_model[[i]]$stop_thresh
-            # stop2 = tail(abs(diff(cb_model[[i]]$obj_path)), n=1) < cb_model[[i]]$stop_thresh
             multiple_testing_correction <- get_multiple_testing_correction(
               z = cb_model[[i]]$z, miss_idx = cb_data$data[[i]]$variable_miss,
               func_multi_test = func_multi_test,
@@ -176,7 +175,7 @@ colocboost_workhorse <- function(cb_data,
               if (stop3){
                 stop_no_coverage[i] <- TRUE
                 cb_model_para$coveraged_outcome[i] <- FALSE
-                warning(paste("ColocBoost gradient boosting for outcome", i, "did not coverage in",
+                warning(paste("ColocBoost gradient boosting for outcome", i, "did not converge in",
                               M_single_outcome, "iterations! Please check consistency between summary statistics",
                               "and LD matrix. See details in tutorial website https://statfungen.github.io/colocboost/articles/."))
                 
@@ -272,7 +271,7 @@ colocboost_workhorse <- function(cb_data,
   return(cb_obj)
 }
 
-# - update cb_model at the begining
+# - update cb_model at the beginning
 cb_model_update <- function(cb_data, cb_model, cb_model_para) {
   pos <- which(cb_model_para$update_temp$update_status != 0)
   for (i in pos) {

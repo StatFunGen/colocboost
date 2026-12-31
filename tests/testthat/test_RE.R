@@ -58,6 +58,41 @@ test_that("get_integrated_weight: use_entropy=FALSE returns a valid distribution
   expect_true(all(result >= 0))
 })
 
+test_that("get_integrated_weight distinguishes underflow from no shared support", {
+  for (tiny in c(1e-216, 1e-240)) {
+    w <- rbind(diag(2), c(tiny, tiny), c(4 * tiny, 4 * tiny))
+    expect_equal(get_integrated_weight(w), c(0, 0, 1, 8) / 9)
+  }
+
+  empty <- get_integrated_weight(diag(2))
+  expect_equal(empty, c(0, 0))
+  expect_identical(get_in_cos(empty), list(integer(0)))
+})
+
+test_that("strong peaks without shared weight do not produce a CoS or warnings", {
+  # All three traits observe 100 background variants, but only B observes both peaks.
+  ld <- diag(102)
+  dimnames(ld) <- rep(list(paste0("rs", 1:102)), 2)
+  ld[1, 2] <- ld[2, 1] <- 0.9
+  a <- data.frame(variant = colnames(ld), z = c(60, rep(0, 101)), n = 1000)
+  b <- a
+  b$z[2] <- 54
+  c_trait <- a
+  c_trait$z[2] <- 60
+  ss <- list(a[-2, ], b, c_trait[-1, ])
+  expect_warning(fit <- suppressMessages(colocboost(sumstat = ss, LD = ld, M = 1)), NA)
+  expect_s3_class(fit, "colocboost")
+  expect_null(fit$cos_summary)
+  for (r in c(.5, .51)) {
+    # The first GLS exponent is zero or negative, but shared support is still empty.
+    rc <- matrix(c(1, r, r, r, 1, 0, r, 0, 1), 3)
+    expect_warning(fit <- suppressMessages(colocboost(sumstat = ss, LD = ld, M = 1,
+                                                     residual_correlation = rc)), NA)
+    expect_s3_class(fit, "colocboost")
+    expect_null(fit$cos_summary)
+  }
+})
+
 test_that("get_integrated_weight: use_entropy=TRUE returns a valid distribution", {
   w1 <- c(0.6, 0.3, 0.05, 0.05)   # low entropy
   w2 <- c(0.25, 0.25, 0.25, 0.25) # max entropy
@@ -237,6 +272,23 @@ test_that("get_integrated_weight: duplicate outcome columns are collapsed by geo
   expect_equal(sum(r_dup), 1, tolerance = 1e-10)
 })
 
+test_that("duplicate columns preserve missing support and single-trait weights", {
+  w <- cbind(outcome1 = c(1, 0), outcome1 = c(1, 0),
+             outcome2 = c(.4, .6), outcome3 = c(.4, .6))
+  for (r in c(.5, .6)) {
+    # The first GLS exponent is zero or negative, respectively.
+    rc <- matrix(c(1, r, r, r, 1, 0, r, 0, 1), 3)
+    expect_equal(get_integrated_weight(w, residual_correlation = rc), c(1, 0))
+  }
+  single <- cbind(Y1 = c(.75, .25), Y1 = c(.75, .25))
+  expect_equal(get_integrated_weight(single, residual_correlation = diag(2)), c(.75, .25))
+  single[, 2] <- c(.25, .75)
+  expect_equal(get_integrated_weight(single, residual_correlation = diag(2)), c(.5, .5))
+  single[,] <- diag(2)
+  expect_equal(get_integrated_weight(single, residual_correlation = diag(2)), c(0, 0))
+  expect_equal(get_integrated_weight(w[1, , drop = FALSE], residual_correlation = rc), 1)
+})
+
 test_that("get_integrated_weight: duplicate collapse only triggers when RC is provided", {
   # Without residual_correlation the collapse branch is skipped — two
   # identical-index columns should NOT be collapsed (legacy behavior).
@@ -319,23 +371,26 @@ test_that("colocboost use_entropy default is FALSE and preserves legacy behavior
 })
 
 test_that("colocboost use_entropy=TRUE can yield different VCP than FALSE under heterogeneous effects", {
-  td <- generate_entropy_test_data()
-  
-  suppressWarnings(suppressMessages({
-    res_F <- colocboost(X = td$X_list, Y = td$Y_list,
-                        use_entropy = FALSE, M = 30, output_level = 2)
-    res_T <- colocboost(X = td$X_list, Y = td$Y_list,
-                        use_entropy = TRUE,  M = 30, output_level = 2)
-  }))
-  
-  if (!is.null(res_F$vcp) && !is.null(res_T$vcp) &&
-      length(res_F$vcp) == length(res_T$vcp)) {
-    expect_false(isTRUE(all.equal(as.numeric(res_F$vcp),
-                                  as.numeric(res_T$vcp),
-                                  tolerance = 1e-12)))
-  } else {
-    succeed("One run returned no colocalization; entropy-vs-uniform comparison skipped")
+  # Orthogonal columns give three traits a shared signal at variant 1 and a close proxy at 2.
+  u <- scale(stats::contr.helmert(256))
+  X <- u[, 1:100]
+  X[, 2] <- X[, 1] + 0.2 * X[, 2]
+  Y <- outer(X[, 1], c(0.6, 0.5, 0.4)) + u[, 101:103]
+
+  suppressMessages({
+    res_F <- colocboost(X = X, Y = Y, use_entropy = FALSE, M = 30, output_level = 2)
+    res_T <- colocboost(X = X, Y = Y, use_entropy = TRUE, M = 30, output_level = 2)
+  })
+
+  for (res in list(res_F, res_T)) {
+    expect_equal(unname(res$cos_details$cos_outcomes$outcome_index), list(1:3))
+    expect_length(res$vcp, ncol(X))
+    expect_true(all(is.finite(res$vcp)))
+    expect_equal(which.max(unname(res$vcp)), 1L)
   }
+  expect_false(isTRUE(all.equal(as.numeric(res_F$vcp),
+                                as.numeric(res_T$vcp),
+                                tolerance = 1e-12)))
 })
 
 test_that("colocboost use_entropy flag is propagated into cb_model_para", {

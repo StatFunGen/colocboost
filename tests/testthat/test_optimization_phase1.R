@@ -292,6 +292,24 @@ test_that("post-assembly purity optimization handles non-contiguous outcomes", {
   }, NA)
 })
 
+test_that("removing an overlapping uCoS keeps the remaining traits aligned for merging", {
+  ld <- diag(3)
+  ref <- list(XtX = ld, variable_miss = integer(), ref_label = "LD", N = 1000)
+  obj <- list(cb_data = list(dict = 1:3, data = rep(list(ref), 3)), cb_model_para = list(P = 3, L = 3))
+  out <- list(cos = list(cos = list(cos1 = 1L), coloc_outcomes = list(c(1L, 3L)),
+                         avWeight = list(cbind(outcome1 = ld[, 1], outcome3 = ld[, 1])),
+                         cs_change = matrix(c(.1, 0, .1), 1)))
+  traits <- c(1L, 1L, 2L)
+  u <- list(ucos_each = list(1L, 2L, 2L), ucos_outcome = traits, avW_ucos_each = ld[, c(1, 2, 2)],
+            change_obj_each = .1 * ld[traits, ], purity_each = matrix(1, 3, 3))
+  colnames(u$avW_ucos_each) <- c("sets:Y1:ucos1", "sets:Y1:ucos2", "sets:Y2:ucos1")
+  remaining <- merge_cos_ucos(obj, out, u)
+  expect_identical(remaining$ucos$ucos_outcome, 1:2)
+  merged <- merge_ucos(obj, remaining)
+  expect_equal(merged$cos$cos$cos$merged_cos1, 2L)
+  expect_null(merged$ucos$ucos_outcome)
+})
+
 test_that("colocboost_assemble_cos handles non-contiguous purity outcomes", {
   p <- 4
   L <- 3
@@ -886,6 +904,7 @@ test_that("merge_ucos candidate pairs preserve pairwise intersect output", {
   expect_equal(candidate_result, pairwise_result)
   expect_equal(length(candidate_result$cos$cos$cos), 1L)
   expect_equal(length(candidate_result$ucos$ucos_each), 3L)
+  expect_equal(candidate_result$ucos$ucos_outcome, c(2L, 4L, 5L))
 })
 
 test_that("duplicate purity contexts are collapsed for post-assembly checks", {
@@ -961,6 +980,7 @@ test_that("merge_cos_ucos reuses duplicate purity contexts", {
 
   expect_equal(between_calls, 1L)
   expect_null(result$ucos$ucos_each)
+  expect_null(result$ucos$ucos_outcome)
   expect_equal(result$cos$cos$coloc_outcomes[[1]], c(1L, 2L))
 })
 

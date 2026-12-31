@@ -18,6 +18,7 @@ A correlation matrix (LD matrix).
 This function calculates the correlation matrix (LD matrix) from individual level data.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -26,7 +27,7 @@ P <- 100
 sigma <- 0.9^abs(outer(1:P, 1:P, "-"))
 X <- MASS::mvrnorm(N, rep(0, P), sigma)
 cormat <- get_cormat(X)
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other colocboost_utilities: 

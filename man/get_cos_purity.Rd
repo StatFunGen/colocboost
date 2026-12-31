@@ -24,6 +24,7 @@ purity statistics for all pairs of CoS. Diagonal elements represent within-CoS p
 Calculate purity statistics between all pairs of colocalization confidence sets (CoS)
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -45,7 +46,7 @@ for (l in 1:L) {
 res <- colocboost(X = X, Y = Y)
 cos_res <- get_cos(res, coverage = 0.8)
 get_cos_purity(cos_res$cos, X = X)
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other colocboost_utilities: 

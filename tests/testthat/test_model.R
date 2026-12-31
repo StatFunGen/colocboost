@@ -291,7 +291,7 @@ test_that("colocboost_workhorse performs boosting iterations", {
     })
     # Check if any of the expected warning patterns are present
     expect_true(
-      any(grepl("did not coverage", warnings))
+      any(grepl("did not converge", warnings))
     )
     # Then test the result
     expect_s3_class(result, "colocboost")

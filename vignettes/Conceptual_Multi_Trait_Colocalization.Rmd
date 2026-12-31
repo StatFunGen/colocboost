@@ -123,7 +123,7 @@ The full hypothesis space grows combinatorially, comprising \(\mathrm{Bell}(L+1)
 :::
 
 ColocBoost avoids this combinatorial explosion by discovering supported configurations \(T(s)\) and their corresponding \(CoS_{\alpha}(s)\) in a data-driven manner, 
-without enumerating all possible trait configurations (details in ColocBoost paper).
+without enumerating all possible trait configurations ([Cao et al., 2025](https://www.medrxiv.org/content/10.1101/2025.04.17.25326042v3.full)).
 
 
 ### Mathematical definition of normalized probability of colocalization (NPC)
@@ -135,7 +135,7 @@ ColocBoost first defines the trait-level normalized evidence score \(NP_l^s\) fo
   NP_l^s = 1 - \exp(-\lambda_l LRT_l^s),
 \]
 
-where \(\lambda_l \) is a trait-specific rate that adjusts the scale of normalization based on a baseline log-likelihood ratio for each trait \(l\) (details in Supplementary Note of ColocBoost paper).
+where \(\lambda_l \) is a trait-specific rate that adjusts the scale of normalization based on a baseline log-likelihood ratio for each trait \(l\) (see the Supplementary Note in [Cao et al., 2025](https://www.medrxiv.org/content/10.1101/2025.04.17.25326042v3.full)).
 
 Here, \(LRT_l^s\) is a log-likelihood ratio test statistic between two models, \(M^s_{0,l}\) and \(M^s_{1,l}\).
 

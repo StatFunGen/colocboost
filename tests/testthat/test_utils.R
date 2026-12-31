@@ -688,7 +688,7 @@ test_that("colocboost handles outcome names correctly", {
       M = 2
     )
   )
-  expect_true(any(grepl("There are 3 outcomes inputed, but only 2 provided.*Using default outcome_names as Y1,...,YL", warnings)))
+  expect_true(any(grepl("There are 3 outcomes, but only 2 outcome names were provided.*Using default outcome_names as Y1,...,YL", warnings)))
   
   expect_equal(result_mismatch$data_info$outcome_info$outcome_names, c("Y1", "Y2", "Y3"))
   

@@ -31,6 +31,7 @@ A \code{"colocboost"} object with some or all of the following elements:
 \code{get_robust_ucos} get the uncolocalized events by discarding the weaker signals if "ucos_details" with "output_level = 2" exist.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -53,7 +54,7 @@ res <- colocboost(X = X, Y = Y, output_level = 2)
 res$ucos_details$ucos$ucos_index
 filter_res <- get_robust_ucos(res, npc_outcome_cutoff = 0.2, pvalue_cutoff = 1e-6)
 filter_res$ucos_details$ucos$ucos_index
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other colocboost_inference: 

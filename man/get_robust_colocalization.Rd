@@ -50,6 +50,7 @@ A \code{"colocboost"} object with some or all of the following elements:
 \code{get_robust_colocalization} get the colocalization by discarding the weaker colocalization events or colocalized outcomes
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -72,7 +73,7 @@ res <- colocboost(X = X, Y = Y)
 res$cos_details$cos$cos_index
 filter_res <- get_robust_colocalization(res, cos_npc_cutoff = 0.5, npc_outcome_cutoff = 0.2)
 filter_res$cos_details$cos$cos_index
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other colocboost_inference: 

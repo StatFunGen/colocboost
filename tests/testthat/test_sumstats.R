@@ -133,7 +133,7 @@ test_that("colocboost runs with basic summary statistics format", {
 
   # Check if any of the expected warning patterns are present
   expect_true(
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Test that we get a colocboost object
@@ -164,7 +164,7 @@ test_that("colocboost runs with HyPrColoc compatible format", {
 
   # Check if any of the expected warning patterns are present
   expect_true(
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Test that we get a colocboost object
@@ -192,7 +192,7 @@ test_that("colocboost runs with matched LD matrices", {
 
   # Check if any of the expected warning patterns are present
   expect_true(
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Test that we get a colocboost object
@@ -225,7 +225,7 @@ test_that("colocboost runs with dictionary-mapped LD matrices", {
 
   # Check if any of the expected warning patterns are present
   expect_true(
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Test that we get a colocboost object
@@ -296,11 +296,26 @@ test_that("colocboost handles missing sample size correctly", {
   # Check if any of the expected warning patterns are present
   expect_true(
     any(grepl("Providing the sample size", warnings)) || 
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Still should get a valid result
   expect_s3_class(result, "colocboost")
+})
+
+test_that("an all-NA n column is treated as omitted for that outcome only", {
+  a <- b <- make_validation_sumstat(100)
+  a$z[10] <- b$z[80] <- 8
+  a$n <- NA_real_
+  b$n <- c(900, 1100, rep(NA_real_, 98))
+  for (ld in list(NULL, make_validation_ld(100))) {
+    fit <- function(x, y) colocboost(sumstat = list(x, y), LD = ld, M = 1, output_level = 2)
+    warnings <- capture_warnings(actual <- fit(a, b))
+    expected_warnings <- capture_warnings(expected <- fit(a[c("z", "variant")], transform(b, n = 1000)))
+    expect_true(any(grepl("Outcome 1 in sumstat", warnings)))
+    expect_identical(warnings, expected_warnings)
+    expect_identical(actual, expected)
+  }
 })
 
 # Test 8: Handling of NA variants
@@ -485,6 +500,203 @@ test_that("colocboost_validate_input_data covers summary reference mapping valid
     )),
     "has no variant names"
   )
+})
+
+test_that("a square LD matrix can use column names for both axes", {
+  ld <- make_validation_ld(100)
+  ld[10, 11] <- ld[11, 10] <- .9
+  ss <- data.frame(variant = colnames(ld), z = 0, n = 1000)
+  ss$z[10:11] <- c(9, 8.9)
+  cols_only <- ld
+  rownames(cols_only) <- NULL
+  named_ids <- ld
+  colnames(named_ids) <- setNames(colnames(ld), paste0("id", 1:100))
+  for (m in c(1, 500)) {
+    fit <- colocboost(sumstat = list(ss, ss), LD = ld, M = m)
+    got <- colocboost(sumstat = list(ss, ss), LD = cols_only, M = m)
+    expect_true(length(got$vcp) > 0L)
+    expect_equal(got$vcp, fit$vcp)
+    expect_equal(got$cos_summary, fit$cos_summary)
+    named <- colocboost(sumstat = list(ss, ss), LD = named_ids, M = m)
+    expect_equal(named$vcp, fit$vcp)
+    expect_equal(named$cos_summary, fit$cos_summary)
+  }
+  expect_warning(expect_null(colocboost_validate_input_data(
+    sumstat = list(ss), LD = ld[-1, ])), "square")
+  expect_warning(expect_null(colocboost_validate_input_data(
+    sumstat = list(ss), LD = ld[100:1, ])), "row and column names")
+  colnames(cols_only)[1] <- colnames(cols_only)[2]
+  expect_warning(expect_null(colocboost_validate_input_data(
+    sumstat = list(ss), LD = cols_only)), "unique row and column names")
+})
+
+test_that("LD and X_ref follow the observed variants in target order", {
+  ld <- make_validation_ld()
+  ld[1, 2] <- ld[2, 1] <- 0.95
+  x <- make_validation_x(n = 3)
+  target <- c("SNP1", "SNP3", "SNP4", "SNP2")
+  observed <- target[-2L]  # SNP3 is missing in this trait
+
+  for (ref in c("LD", "X_ref")) {
+    data <- process_sumstat(
+      Z = list(c(1, 2, 4)), N = list(NULL), Var_y = list(NULL), SeBhat = list(NULL),
+      ld_matrices = list(if (ref == "LD") ld else x),
+      variant_lists = list(c("SNP1", "SNP2", "SNP4")), dict = 1L,
+      target_variants = target, ref_label = ref
+    )$results[[1]]
+    expect_identical(data$variable_miss, 2L)
+    expect_equal(data$XtY, c(1, 0, 4, 2))
+    expected <- if (ref == "LD") ld[observed, observed] else x[, observed]
+    expect_identical(data$XtX, expected)
+  }
+})
+
+test_that("original-scale standard errors follow observed variants and trait-specific LD scales", {
+  ld <- make_validation_ld()
+  ld[1, 4] <- ld[4, 1] <- 0.4
+  target <- c("SNP1", "SNP3", "SNP4", "SNP2")
+  observed <- target[-2L]
+  variants <- c("SNP1", "SNP2", "SNP4")
+  z <- c(1, 2, 4)
+  se <- c(0.1, 0.2, 0.3)
+  ord <- match(observed, variants)
+  adj <- 1 / (z[ord]^2 + 98)
+  d <- sqrt(2 * adj) / se[ord]
+  for (ref in c("LD", "X_ref", "No_ref")) {
+    x <- switch(ref, LD = ld, X_ref = make_validation_x(n = 3), No_ref = 1)
+    data <- process_sumstat(
+      Z = list(z, z), N = list(100, 100), Var_y = list(2, 2), SeBhat = list(se, 2 * se),
+      ld_matrices = list(x), variant_lists = list(variants, variants), dict = c(1L, 1L),
+      target_variants = target, ref_label = ref
+    )
+    xty <- numeric(4)
+    xty[-2] <- z[ord] * sqrt(adj) * 2 / se[ord]
+    expect_equal(data$results[[1]]$XtY, xty)
+    expect_equal(data$results[[2]]$XtY, xty / 2)
+    if (ref == "LD") {
+      expect_equal(data$unified_dict, 1:2)
+      expected <- ld[observed, observed] * outer(d, d)
+      expect_equal(data$results[[1]]$XtX, expected)
+      expect_equal(data$results[[2]]$XtX, expected / 4)
+    } else {
+      expect_equal(data$unified_dict, c(1, 1))
+      expect_equal(data$results[[1]]$XtX, if (ref == "X_ref") x[, observed] else 1)
+    }
+  }
+})
+
+test_that("standardized beta and SE inputs recover the same Z and CoS with var_y", {
+  ld <- make_validation_ld(100)
+  z <- data.frame(variant = colnames(ld), z = 0, n = 1000)
+  z$z[10] <- 9
+  se <- 1 / sqrt(z$z^2 + z$n - 2)
+  b <- data.frame(variant = z$variant, beta = z$z * se, sebeta = se, n = z$n, var_y = 1)
+  scaled <- transform(b, beta = 2 * beta, sebeta = 2 * sebeta, var_y = 4)
+
+  fit <- function(a, b) colocboost(sumstat = list(a, b), LD = ld, M = 1)
+  ref <- fit(z, z)
+  result <- fit(b, scaled)
+  expect_equal(result$data_info$z, ref$data_info$z)
+  expect_equal(result$cos_summary$top_variable, "SNP10")
+  expect_equal(result$cos_details$cos_npc, ref$cos_details$cos_npc)
+})
+
+test_that("focal proxy selection uses only variants observed in the focal LD panel", {
+  # Global SNP4 is missing in the other trait. SNP4 and SNP2 are local columns 3 and 1.
+  ld <- diag(3)
+  ld[3, 1] <- ld[1, 3] <- 0.9
+  data <- list(dict = 1:2, data = list(
+    list(X = NULL, XtX = ld, ref_label = "LD", variable_miss = 1L),
+    list(X = NULL, XtX = diag(3), ref_label = "LD", variable_miss = 4L)
+  ))
+  para <- list(L = 2, P = 4, update_y = c(1, 1), coloc_thresh = 0.9,
+               prioritize_jkstar = TRUE, jk_equiv_corr = 0.8, jk_equiv_loglik = 1)
+  model <- function(r) list(correlation = r, change_loglike = r, res = r)
+  update <- function(other) {
+    models <- list(model(c(0, 0.7, 0, 0.8)), model(other))
+    boost_check_update_jk_focal(models, para, data)$update_temp$real_update_jk
+  }
+  expect_equal(update(c(0, 0.8, 0, 0)), c(2, 2))
+  expect_equal(update(c(0.8, 0, 0, 0)), c(4, NA))
+})
+
+test_that("one round respects explicit NPC cutoffs with and without LD", {
+  ld <- make_validation_ld(100)
+  a <- data.frame(variant = colnames(ld), z = 0, n = 1000)
+  a$z[10] <- 8
+  for (ref in list(ld, NULL)) {
+    fit <- function(ss = list(a, a), ...) {
+      run <- function() colocboost(sumstat = ss, LD = ref,
+                                   M = if (is.null(ref)) 500 else 1, ...)
+      if (!is.null(ref)) return(run())
+      expect_warning(result <- run(), "Without LD")
+      result
+    }
+    expect_equal(fit()$cos_summary$top_variable, "SNP10")
+    expect_null(fit(cos_npc_cutoff = 0.999)$cos_summary)
+    expect_null(fit(npc_outcome_cutoff = 0.999)$cos_summary)
+    if (is.null(ref)) {
+      a$n <- 1e5
+      b <- a
+      b$z[c(10, 80)] <- c(0, 8)
+      expect_length(fit(list(a, b), output_level = 2, cos_npc_cutoff = 0.999)$ucos_details$ucos_outcomes_npc$npc_outcome, 2)
+      # Both native uCoS score about 0.473 at the fixed reference size.
+      expect_length(fit(list(a, b), output_level = 2, npc_outcome_cutoff = 0.2)$ucos_details$ucos_outcomes_npc$npc_outcome, 2)
+      expect_null(fit(list(a, b), output_level = 2, npc_outcome_cutoff = 0.5)$ucos_details$ucos_outcomes_npc)
+    }
+  }
+})
+
+test_that("single-update purity maps each trait from the global variant indices", {
+  a <- b <- make_validation_ld(101)
+  a[10, 11] <- a[11, 10] <- 0.79
+  b[10, 11] <- b[11, 10] <- 0.95
+  ss <- data.frame(variant = colnames(a), z = 0, n = 1000)
+  ss$z[10:11] <- c(9, 8.999)
+
+  # SNP3 is absent only in A. Moving it in B must not change either LD lookup.
+  for (focal in list(ss, rbind(ss[-3, ], ss[3, ]))) {
+    result <- colocboost(sumstat = list(ss[-3, ], focal), LD = list(a, b),
+                         focal_outcome_idx = 2, M = 1, min_abs_corr = 0.8)
+    expect_equal(result$cos_summary$purity, 0.95)
+    expect_setequal(unlist(result$cos_details$cos$cos_variables), c("SNP10", "SNP11"))
+  }
+})
+
+test_that("missing Z scores are omitted per trait before LD and X_ref alignment", {
+  a <- b <- make_validation_sumstat()
+  a$z[2] <- NA_real_
+  a$z[3] <- 0
+  for (ref in list(list(LD = make_validation_ld()), list(X_ref = make_validation_x(n = 3)))) {
+    validate <- function(x) do.call(colocboost_validate_input_data, c(list(sumstat = list(x, b)), ref))
+    expect_warning(actual <- validate(a), "contains NA values")
+    expect_identical(actual, validate(a[-2, ]))
+    expect_identical(actual$keep_variable_sumstat, list(a$variant[-2], b$variant))
+    expect_equal(actual$Z[[1]][2], 0)
+  }
+
+  a$z[] <- NA_real_
+  expect_warning(expect_null(colocboost_validate_input_data(sumstat = list(a, b), LD = make_validation_ld())),
+                 "no observed Z scores")
+})
+
+test_that("missing Z scores preserve original variant IDs and observed duplicates", {
+  a <- make_validation_sumstat()
+  dup <- rbind(a[2, ], a)
+  dup$z[1] <- NA_real_
+  expect_warning(x <- colocboost_validate_input_data(sumstat = dup, LD = make_validation_ld()),
+                 "contains NA values")
+  expect_identical(x$Z, colocboost_validate_input_data(sumstat = a, LD = make_validation_ld())$Z)
+
+  a$variant <- NULL
+  a$z[2] <- NA_real_
+  ld <- make_validation_ld()
+  rownames(ld) <- colnames(ld) <- paste0("variant_", 1:4)
+  expect_warning(
+    expect_warning(x <- colocboost_validate_input_data(sumstat = a, LD = ld), "default names"),
+    "contains NA values"
+  )
+  expect_identical(x$keep_variable_sumstat[[1]], colnames(ld)[-2])
 })
 
 test_that("colocboost_validate_input_data covers summary statistic value validation", {

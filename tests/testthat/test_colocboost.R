@@ -61,7 +61,7 @@ test_that("colocboost runs with individual data", {
   # Check if any of the expected warning patterns are present
   expect_true(
     any(grepl("smallest number of variables", warnings)) || 
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Test that we get a colocboost object
@@ -121,7 +121,7 @@ test_that("colocboost runs with summary statistics", {
   # Check if any of the expected warning patterns are present
   expect_true(
     any(grepl("smallest number of variables", warnings)) || 
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Test that we get a colocboost object
@@ -154,7 +154,7 @@ test_that("get_cos_summary returns expected structure", {
   # Check if any of the expected warning patterns are present
   expect_true(
     any(grepl("smallest number of variables", warnings)) || 
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Get summary
@@ -198,7 +198,7 @@ test_that("colocboost handles focal outcome correctly", {
   # Check if any of the expected warning patterns are present
   expect_true(
     any(grepl("smallest number of variables", warnings)) || 
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Test that we get a colocboost object
@@ -229,7 +229,7 @@ test_that("colocboost_plot runs without error", {
   # Check if any of the expected warning patterns are present
   expect_true(
     any(grepl("smallest number of variables", warnings)) || 
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Basic plotting should not throw an error
@@ -257,7 +257,7 @@ test_that("get_robust_colocalization maintains colocboost structure", {
   # Check if any of the expected warning patterns are present
   expect_true(
     any(grepl("smallest number of variables", warnings)) || 
-    any(grepl("did not coverage", warnings))
+    any(grepl("did not converge", warnings))
   )
   
   # Run get_strong_colocalization

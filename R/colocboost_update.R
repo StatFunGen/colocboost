@@ -88,10 +88,10 @@ colocboost_update <- function(cb_model, cb_model_para, cb_data) {
     cb_model[[i]]$obj_single <- c(cb_model[[i]]$obj_single, abs(cov_Xtr[update_jk]))
 
     exp_term <- exp_term - max(exp_term)
+    if (identical(cb_data$data[[X_dict]]$ref_label, "No_ref")) exp_term <- 0
     exp_abs_cor <- delta * exp(exp_term / tau)
     weights <- obj_ld * exp_abs_cor / sum(exp_abs_cor)
     weights <- weights / sum(weights)
-    # cb_model[[i]]$weights_path <- rbind(cb_model[[i]]$weights_path, as.vector(weights))
     cb_model[[i]]$weights_path <- c(cb_model[[i]]$weights_path, list(as.vector(weights)))
     ########## END: MAIN CALCULATION ###################
 
@@ -188,13 +188,16 @@ get_LD_jk <- function(jk1, X = NULL, XtX = NULL, N = NULL, remain_idx = NULL, P 
 }
 
 
+get_ser_lbf <- function(z) {
+  W <- max(max(z^2) - 1, 0)
+  -0.5 * log1p(W) + 0.5 * z^2 * W / (1 + W)
+}
+
 boost_KL_delta <- function(z, ld_feature, 
                            func_simplex = "LD_z2z",
                            lambda = 0.5, 
                            ref_label = "LD",
                            update_jk = NULL) {
-  # if (!is.null(n)){ z <- z * sqrt( (n-1)/(z^2+n-2) ) }
-
 
   if (func_simplex == "Range_Z") {
     z2z <- lambda * 0.5 * z^2 + (1 - lambda) * abs(z)
@@ -206,28 +209,10 @@ boost_KL_delta <- function(z, ld_feature,
     z2z <- ld_feature * z2z
     delta <- exp(z2z - max(z2z))
   } else if (func_simplex == "only_z2z") {
-    if (identical(ref_label, "No_ref")){
-      # if no LD information, construct a region around update_jk
-      # set a minimum zscore around update_jk (pvalue ~ 0.001)
-      ld_feature <- rep(0, length(z))
-      if (abs(z[update_jk]) < 3.5){ 
-        ld_feature[update_jk] <- 1
-      } else {
-        gaps <- which(abs(z) < 3.5)
-        gaps_before_jk <- gaps[gaps < update_jk]
-        if (length(gaps_before_jk) > 0) {
-          left_bound <- max(gaps_before_jk) + 1
-        } else {
-          left_bound <- update_jk-1
-        }
-        gaps_after_jk <- gaps[gaps > update_jk]
-        if (length(gaps_after_jk) > 0) {
-          right_bound <- min(gaps_after_jk) - 1
-        } else {
-          right_bound <- update_jk+1
-        }
-        ld_feature[left_bound:right_bound] <- 1
-      }
+    if (identical(ref_label, "No_ref")) {
+      lbf <- get_ser_lbf(z)
+      delta <- exp(lbf - max(lbf))
+      return(delta / sum(delta))
     }
     z2z <- lambda * 0.5 * z^2 + (1 - lambda) * abs(z)
     z2z <- ld_feature * z2z
@@ -235,7 +220,7 @@ boost_KL_delta <- function(z, ld_feature,
   } else if (func_simplex == "entropy") {
     delta <- rep(1, length(z))
   } else {
-    stop("please specific the data-driven prior probability style for calculating delta in each iteration!")
+    stop("Please specify the data-driven prior probability style for calculating delta in each iteration!")
   }
   delta <- delta / sum(delta)
   return(delta)
@@ -250,7 +235,6 @@ boost_check_stop <- function(cb_model, cb_model_para, pos_stop, stop_no_coverage
   lfsr_each <- sapply(pos_stop, function(i) cb_model[[i]]$stop_null < cb_model_para$multi_test_max)
   pos_need_more <- which(iter_each <= 10 & lfsr_each)
 
-  # pos_need_more <- which(iter_each <= 10)
   if (length(pos_need_more) == 0) {
     # --- stop all pos_stop outcomes
     cb_model_para$update_y[pos_stop] <- 0

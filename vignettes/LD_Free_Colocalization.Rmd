@@ -146,7 +146,7 @@ data(Ind_5traits)
 X <- Ind_5traits$X
 Y <- Ind_5traits$Y
 
-# Coverting to HyPrColoc compatible format
+# Converting to HyPrColoc-compatible format
 effect_est <- effect_se <- effect_n <- c()
 for (i in 1:length(X)){
   x <- X[[i]]

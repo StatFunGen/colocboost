@@ -20,6 +20,7 @@ A list containing:
 This function performs a modularity-based hierarchical clustering approach to identify clusters from a correlation matrix.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # Example usage
 set.seed(1)
 N <- 100
@@ -33,7 +34,7 @@ cormat <- get_cormat(X)
 clusters <- get_hierarchical_clusters(cormat)
 clusters$cluster
 clusters$Q_modularity
-
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 Other colocboost_utilities: 

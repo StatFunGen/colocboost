@@ -142,7 +142,7 @@ res <- colocboost(X = X, Y = Y, sumstat = sumstat, LD = LD)
 
 ### 3.1. Variant colocalization probability (**`vcp`**)
 
-- **`vcp`** is the probability of a variant being colocalized with at least one traits, serving as analogs of posterior inclusion probabilities (PIPs) in single-trait fine-mapping.
+- **`vcp`** is the probability of a variant being colocalized with at least one trait, serving as an analogue of posterior inclusion probabilities (PIPs) in single-trait fine-mapping.
 To plot the VCP for the variants within at least one CoS, you can use the `colocboost_plot` function with the `y` argument set to `"vcp"`. 
 
 
@@ -226,14 +226,14 @@ res$cos_details$cos_purity
 res$cos_details$cos_top_variables
 ```
 
-- **`cos_weights`**: the integrative weights for each colocalized trait in the CoS. This is used to recalibrate CoS when some traits are filtered out..
+- **`cos_weights`**: the integrative weights for each colocalized trait in the CoS. This is used to recalibrate CoS when some traits are filtered out.
 - **`cos_vcp`**: the single-effect VCP for each CoS.
 
 
 ### 3.4. Model information (**`model_info`**)
 
-- **`model_coveraged`**: if the model is converged.
-- **`outcome_model_coveraged`**: if the trait-specific model is converged.
+- **`model_coveraged`**: whether the model has converged.
+- **`outcome_model_coveraged`**: whether the trait-specific model has converged.
 - **`n_updates`**: number of boosting rounds
 - **`outcome_n_updates`**: number of boosting rounds for each trait.
 - **`jk_update`**: indices of the variants being updated in the model at each boosting round. 

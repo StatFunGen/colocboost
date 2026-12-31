@@ -23,7 +23,7 @@ colocboost_plot(
   add_highlight_style = "vertical_lines",
   outcome_names = NULL,
   plot_cols = 2,
-  variant_coord = FALSE,
+  variant_coord = TRUE,
   show_top_variables = FALSE,
   show_cos_to_uncoloc = FALSE,
   show_cos_to_uncoloc_idx = NULL,
@@ -57,7 +57,7 @@ colocboost_plot(
 
 \item{plot_focal_only}{Logical, if TRUE only plots colocalization with focal outcome, default is FALSE.}
 
-\item{plot_focal_cos_outcome_only}{Logical, if TRUE only plots colocalization including at least on colocalized outcome with focal outcome, default is FALSE.}
+\item{plot_focal_cos_outcome_only}{Logical, if TRUE only plots colocalization including at least one colocalized outcome with the focal outcome, default is FALSE.}
 
 \item{points_color}{Background color for non-colocalized variables, default is "grey80".}
 
@@ -71,9 +71,9 @@ colocboost_plot(
 
 \item{outcome_names}{Optional vector of outcomes names for the subtitle of each figure. \code{outcome_names=NULL} for the outcome name shown in \code{data_info}.}
 
-\item{plot_cols}{Number of columns in the plot grid, default is 2. If you have many colocalization. please consider increasing this.}
+\item{plot_cols}{Number of columns in the plot grid, default is 2. Consider increasing this value when plotting many colocalization events.}
 
-\item{variant_coord}{Logical, if TRUE uses variant coordinates on x-axis, default is FALSE. This is required the variable names including position information.}
+\item{variant_coord}{Logical, if TRUE uses variant coordinates on x-axis when base-pair positions can be extracted from all variable names, default is TRUE. Otherwise, variants are plotted by index.}
 
 \item{show_top_variables}{Logical, if TRUE shows top variables for each CoS, default is FALSE}
 
@@ -114,6 +114,7 @@ Visualization plot for each colocalization event.
 \code{colocboost_plot} generates visualization plots for colocalization events from a ColocBoost analysis.
 }
 \examples{
+\dontshow{if (requireNamespace("MASS", quietly = TRUE)) withAutoprint(\{ # examplesIf}
 # colocboost example
 set.seed(1)
 N <- 1000
@@ -135,6 +136,6 @@ for (l in 1:L) {
 res <- colocboost(X = X, Y = Y)
 colocboost_plot(res, plot_cols = 1)
 colocboost_plot(res, plot_cols = 1, outcome_idx = 1:3)
-
+\dontshow{\}) # examplesIf}
 }
 \concept{colocboost_plot}
